@@ -211,8 +211,106 @@ ament_target_dependencies(traj_server
 
 target_link_libraries(traj_server arc::arc ${PCL_LIBRARIES})
 
+if(TARGET arc::arc_grasp_mpc AND TARGET arc::arc_grasp_mpc_underactuated)
+  set(ACADOS_SOURCE_DIR "$ENV{ACADOS_SOURCE_DIR}" CACHE PATH "acados source/install directory")
+  if(NOT ACADOS_SOURCE_DIR)
+    message(FATAL_ERROR "ACADOS_SOURCE_DIR must be set to build grasp_node")
+  endif()
+
+  add_executable(grasp_node
+    src/graspnode.cc
+  )
+
+  target_include_directories(grasp_node PRIVATE include)
+  target_include_directories(grasp_node SYSTEM PRIVATE
+    "${ACADOS_SOURCE_DIR}/include"
+    "${ACADOS_SOURCE_DIR}/include/acados"
+    "${ACADOS_SOURCE_DIR}/include/blasfeo/include"
+    "${ACADOS_SOURCE_DIR}/include/hpipm/include"
+  )
+
+  ament_target_dependencies(grasp_node
+    rclcpp
+    nav_msgs
+    sensor_msgs
+    geometry_msgs
+    arcmsgs
+  )
+
+  target_link_directories(grasp_node PRIVATE "${ACADOS_SOURCE_DIR}/lib")
+  target_link_libraries(grasp_node arc::arc_grasp_mpc arc::arc_grasp_mpc_underactuated)
+  target_link_options(grasp_node PRIVATE "-Wl,--disable-new-dtags")
+  set_target_properties(grasp_node PROPERTIES
+    BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib"
+    INSTALL_RPATH "${ACADOS_SOURCE_DIR}/lib"
+  )
+
+  install(TARGETS grasp_node
+    DESTINATION lib/${PROJECT_NAME}
+  )
+endif()
+
 install(TARGETS map_pub odom_pub pcl_render_node exploration_node dronevisual_pub lkh_solver traj_server vio_node lio_node lidar_render_node
   DESTINATION lib/${PROJECT_NAME}
+)
+
+install(PROGRAMS
+  scripts/bridge/isaac_uam_bridge.py
+  scripts/bridge/isaac_ros_target_bridge.py
+  scripts/tools/grasp_probe.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(PROGRAMS
+  scripts/common/cleanup_stale_experiment.py
+  DESTINATION lib/${PROJECT_NAME}/common
+)
+
+install(FILES
+  scripts/common/__init__.py
+  DESTINATION lib/${PROJECT_NAME}/common
+)
+
+install(PROGRAMS
+  scripts/udp/uam_udp_protocol.py
+  scripts/udp/isaac_uam_side.py
+  DESTINATION lib/${PROJECT_NAME}/udp
+)
+
+install(FILES
+  scripts/udp/__init__.py
+  DESTINATION lib/${PROJECT_NAME}/udp
+)
+
+install(PROGRAMS
+  scripts/plant/run_ambench_bridge.py
+  scripts/plant/run_ua_quad_plant.py
+  DESTINATION share/${PROJECT_NAME}/scripts/plant
+)
+
+install(PROGRAMS
+  scripts/common/cleanup_stale_experiment.py
+  DESTINATION share/${PROJECT_NAME}/scripts/common
+)
+
+install(FILES
+  scripts/common/__init__.py
+  DESTINATION share/${PROJECT_NAME}/scripts/common
+)
+
+install(PROGRAMS
+  scripts/udp/uam_udp_protocol.py
+  scripts/udp/isaac_uam_side.py
+  DESTINATION share/${PROJECT_NAME}/scripts/udp
+)
+
+install(FILES
+  scripts/udp/__init__.py
+  DESTINATION share/${PROJECT_NAME}/scripts/udp
+)
+
+install(FILES scripts/README.md
+  DESTINATION share/${PROJECT_NAME}/scripts
 )
 
 install(DIRECTORY resource

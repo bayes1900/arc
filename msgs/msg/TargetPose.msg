@@ -1,0 +1,9 @@
+std_msgs/Header header
+int32 target_id
+string class_id
+geometry_msgs/Pose pose
+geometry_msgs/Twist twist
+float64 confidence
+float64[36] covariance
+bool valid
+float64 age_s

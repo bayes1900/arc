@@ -115,11 +115,141 @@ target_link_libraries(arc_lio INTERFACE
   yaml-cpp
 )
 
+add_library(arc_grasp INTERFACE)
+add_library(arc::grasp ALIAS arc_grasp)
+
+target_include_directories(arc_grasp INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(arc_grasp INTERFACE
+  arc
+  Eigen3::Eigen
+)
+
+option(ARC_BUILD_GRASP_MPC "Build the acados UAM MPC wrapper" OFF)
+if(ARC_BUILD_GRASP_MPC)
+  set(ACADOS_SOURCE_DIR "$ENV{ACADOS_SOURCE_DIR}" CACHE PATH "acados source/install directory")
+  if(NOT EXISTS "${ACADOS_SOURCE_DIR}/include/acados")
+    message(FATAL_ERROR "ACADOS_SOURCE_DIR must point to an acados installation")
+  endif()
+
+  find_library(ACADOS_LIBRARY NAMES acados PATHS "${ACADOS_SOURCE_DIR}/lib")
+  find_library(BLASFEO_LIBRARY NAMES blasfeo PATHS "${ACADOS_SOURCE_DIR}/lib")
+  find_library(HPIPM_LIBRARY NAMES hpipm PATHS "${ACADOS_SOURCE_DIR}/lib")
+  if(NOT ACADOS_LIBRARY OR NOT BLASFEO_LIBRARY OR NOT HPIPM_LIBRARY)
+    message(FATAL_ERROR "acados libraries not found under ${ACADOS_SOURCE_DIR}/lib")
+  endif()
+
+  file(GLOB_RECURSE UAM_MPC_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/uam_mpc/*.c")
+  list(FILTER UAM_MPC_SOURCES EXCLUDE REGEX "/main_.*\\.c$")
+  list(FILTER UAM_MPC_SOURCES EXCLUDE REGEX "/acados_sim_solver_.*\\.c$")
+
+  add_library(arc_grasp_solver STATIC ${UAM_MPC_SOURCES})
+  target_include_directories(arc_grasp_solver PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/uam_mpc>
+    $<INSTALL_INTERFACE:include/uam_mpc>
+  )
+  target_include_directories(arc_grasp_solver SYSTEM PRIVATE
+    "${ACADOS_SOURCE_DIR}/include"
+    "${ACADOS_SOURCE_DIR}/include/acados"
+    "${ACADOS_SOURCE_DIR}/include/blasfeo/include"
+    "${ACADOS_SOURCE_DIR}/include/hpipm/include"
+  )
+  target_compile_options(arc_grasp_solver PRIVATE -O3 -fPIC -w)
+  target_link_libraries(arc_grasp_solver PUBLIC
+    "${ACADOS_LIBRARY}"
+    "${BLASFEO_LIBRARY}"
+    "${HPIPM_LIBRARY}"
+    m
+  )
+
+  add_library(arc_grasp_mpc INTERFACE)
+  add_library(arc::grasp_mpc ALIAS arc_grasp_mpc)
+  target_include_directories(arc_grasp_mpc INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/uam_mpc>
+    $<INSTALL_INTERFACE:include/uam_mpc>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/acados>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/blasfeo/include>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/hpipm/include>
+  )
+  target_link_libraries(arc_grasp_mpc INTERFACE
+    arc_grasp
+    arc_grasp_solver
+  )
+
+  install(TARGETS arc_grasp_solver
+    EXPORT export_arc
+    ARCHIVE DESTINATION lib
+  )
+  install(TARGETS arc_grasp_mpc
+    EXPORT export_arc
+  )
+  install(DIRECTORY third_party/acados_generated/uam_mpc/
+    DESTINATION include/uam_mpc
+    FILES_MATCHING PATTERN "*.h"
+  )
+
+  file(GLOB_RECURSE UAM_MPC_UNDERACTUATED_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/uam_mpc_underactuated/*.c")
+  list(FILTER UAM_MPC_UNDERACTUATED_SOURCES EXCLUDE REGEX "/main_.*\\.c$")
+  list(FILTER UAM_MPC_UNDERACTUATED_SOURCES EXCLUDE REGEX "/acados_sim_solver_.*\\.c$")
+
+  add_library(arc_grasp_solver_underactuated STATIC ${UAM_MPC_UNDERACTUATED_SOURCES})
+  target_include_directories(arc_grasp_solver_underactuated PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/uam_mpc_underactuated>
+    $<INSTALL_INTERFACE:include/uam_mpc_underactuated>
+  )
+  target_include_directories(arc_grasp_solver_underactuated SYSTEM PRIVATE
+    "${ACADOS_SOURCE_DIR}/include"
+    "${ACADOS_SOURCE_DIR}/include/acados"
+    "${ACADOS_SOURCE_DIR}/include/blasfeo/include"
+    "${ACADOS_SOURCE_DIR}/include/hpipm/include"
+  )
+  target_compile_options(arc_grasp_solver_underactuated PRIVATE -O3 -fPIC -w)
+  target_link_libraries(arc_grasp_solver_underactuated PUBLIC
+    "${ACADOS_LIBRARY}"
+    "${BLASFEO_LIBRARY}"
+    "${HPIPM_LIBRARY}"
+    m
+  )
+
+  add_library(arc_grasp_mpc_underactuated INTERFACE)
+  add_library(arc::grasp_mpc_underactuated ALIAS arc_grasp_mpc_underactuated)
+  target_include_directories(arc_grasp_mpc_underactuated INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/uam_mpc_underactuated>
+    $<INSTALL_INTERFACE:include/uam_mpc_underactuated>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/acados>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/blasfeo/include>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/hpipm/include>
+  )
+  target_link_libraries(arc_grasp_mpc_underactuated INTERFACE
+    arc_grasp
+    arc_grasp_solver_underactuated
+  )
+
+  install(TARGETS arc_grasp_solver_underactuated
+    EXPORT export_arc
+    ARCHIVE DESTINATION lib
+  )
+  install(TARGETS arc_grasp_mpc_underactuated
+    EXPORT export_arc
+  )
+  install(DIRECTORY third_party/acados_generated/uam_mpc_underactuated/
+    DESTINATION include/uam_mpc_underactuated
+    FILES_MATCHING PATTERN "*.h"
+  )
+endif()
+
 install(DIRECTORY include/
   DESTINATION include
 )
 
-install(TARGETS arc arc_vio arc_lio
+install(TARGETS arc arc_vio arc_lio arc_grasp
   EXPORT export_arc
 )
 
@@ -255,6 +385,69 @@ if(BUILD_TESTING)
   if(TARGET test_lio_odr)
     target_link_libraries(test_lio_odr arc_lio)
     target_compile_options(test_lio_odr PRIVATE -O0 -g0)
+  endif()
+
+  ament_add_gtest(test_grasp_geometry test/test_grasp_geometry.cc)
+  if(TARGET test_grasp_geometry)
+    target_link_libraries(test_grasp_geometry arc_grasp)
+  endif()
+
+  ament_add_gtest(test_eemodel test/test_eemodel.cc)
+  if(TARGET test_eemodel)
+    target_link_libraries(test_eemodel arc_grasp)
+  endif()
+
+  ament_add_gtest(test_targettracker test/test_targettracker.cc)
+  if(TARGET test_targettracker)
+    target_link_libraries(test_targettracker arc_grasp)
+  endif()
+
+  ament_add_gtest(test_pbvs test/test_pbvs.cc)
+  if(TARGET test_pbvs)
+    target_link_libraries(test_pbvs arc_grasp)
+  endif()
+
+  ament_add_gtest(test_attitudecontroller test/test_attitudecontroller.cc)
+  if(TARGET test_attitudecontroller)
+    target_link_libraries(test_attitudecontroller arc_grasp)
+  endif()
+
+  ament_add_gtest(test_graspmission test/test_graspmission.cc)
+  if(TARGET test_graspmission)
+    target_link_libraries(test_graspmission arc_grasp)
+  endif()
+
+  ament_add_gtest(test_safety test/test_safety.cc)
+  if(TARGET test_safety)
+    target_link_libraries(test_safety arc_grasp)
+  endif()
+
+  ament_add_gtest(test_graspverifier test/test_graspverifier.cc)
+  if(TARGET test_graspverifier)
+    target_link_libraries(test_graspverifier arc_grasp)
+  endif()
+
+  if(ARC_BUILD_GRASP_MPC)
+    ament_add_gtest(test_fullyact test/test_fullyact.cc)
+    if(TARGET test_fullyact)
+      target_link_libraries(test_fullyact arc_grasp_mpc)
+      set_target_properties(test_fullyact PROPERTIES BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib")
+      set_tests_properties(test_fullyact PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${ACADOS_SOURCE_DIR}/lib")
+    endif()
+
+    ament_add_gtest(test_graspcontroller test/test_graspcontroller.cc)
+    if(TARGET test_graspcontroller)
+      target_link_libraries(test_graspcontroller arc_grasp_mpc arc_grasp_mpc_underactuated)
+      set_target_properties(test_graspcontroller PROPERTIES BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib")
+      set_tests_properties(test_graspcontroller PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${ACADOS_SOURCE_DIR}/lib")
+    endif()
+
+    ament_add_gtest(test_underact test/test_underact.cc)
+    if(TARGET test_underact)
+      target_link_libraries(test_underact arc_grasp_mpc arc_grasp_mpc_underactuated)
+      set_target_properties(test_underact PROPERTIES BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib")
+      set_tests_properties(test_underact PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${ACADOS_SOURCE_DIR}/lib")
+    endif()
   endif()
 endif()
 

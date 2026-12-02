@@ -1,0 +1,807 @@
+#pragma once
+
+#include <base/ros.h>
+
+#include <grasp/control/attitudecontroller.h>
+#include <grasp/control/graspcontroller.h>
+#include <grasp/mission/graspmission.h>
+#include <grasp/mission/graspverifier.h>
+#include <grasp/mission/safety.h>
+
+#include <arcmsgs/msg/attitude_command.hpp>
+#include <arcmsgs/msg/grasp_command.hpp>
+#include <arcmsgs/msg/grasp_state.hpp>
+#include <arcmsgs/msg/target_pose.hpp>
+#include <arcmsgs/msg/uam_command.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/bool.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace arc {
+
+class GraspNode {
+public:
+    explicit GraspNode(rclcpp::Node::SharedPtr node)
+        : node_(std::move(node))
+    {
+        loadParams_();
+        initRos_();
+    }
+
+private:
+    void loadParams_() {
+        controlRate_ = node_->declare_parameter<double>("control_rate", 100.0);
+        controlRate_ = std::max(controlRate_, 1.0);
+        controlDt_ = 1.0 / controlRate_;
+
+        targetTimeout_ = node_->declare_parameter<double>("target_timeout", 0.5);
+        minTargetZ_ = node_->declare_parameter<double>("min_target_z", 0.0);
+        preGrasp_ = node_->declare_parameter<bool>("pre_grasp", true);
+        mass_ = node_->declare_parameter<double>("mass", 4.3);
+        hoverThrustScale_ = node_->declare_parameter<double>("hover_thrust_scale", 1.0);
+
+        jointNames_ = node_->declare_parameter<std::vector<std::string>>(
+            "joint_names",
+            std::vector<std::string>{
+                "arm_link1_yaw_joint",
+                "arm_link2_pitch_joint",
+                "arm_link3_pitch_joint",
+                "arm_link4_pitch_joint",
+            });
+
+        GraspControllerConfig config;
+        config.mass = mass_;
+        config.fullyAct.mass = mass_;
+        config.preGrasp = preGrasp_;
+        config.hoverThrustScale = hoverThrustScale_;
+        config.hoverPositionGain = node_->declare_parameter<double>(
+            "hover_position_gain", 4.0);
+        config.hoverVelocityGain = node_->declare_parameter<double>(
+            "hover_velocity_gain", 2.0);
+        config.hoverMaxAcceleration = node_->declare_parameter<double>(
+            "hover_max_acceleration", 6.0);
+        config.torqueBias = Vec3d(
+            node_->declare_parameter<double>("torque_bias_x", 0.0),
+            node_->declare_parameter<double>("torque_bias_y", 0.0),
+            node_->declare_parameter<double>("torque_bias_z", 0.0));
+        config.jointBias = Vec4d(
+            node_->declare_parameter<double>("joint_bias_0", 0.0),
+            node_->declare_parameter<double>("joint_bias_1", 0.0),
+            node_->declare_parameter<double>("joint_bias_2", 0.0),
+            node_->declare_parameter<double>("joint_bias_3", 0.0));
+        config.underact.jointBias = config.jointBias;
+        config.underact.jointMin = config.grasp.jointMin;
+        config.underact.jointMax = config.grasp.jointMax;
+        const std::vector<double> homeJoint = node_->declare_parameter<std::vector<double>>(
+            "arm_home_joint", std::vector<double>{0.0, -0.4, 0.8, -0.4});
+        for (size_t i = 0; i < 4 && i < homeJoint.size(); ++ i) {
+            config.grasp.defaultJoint[static_cast<int>(i)] = homeJoint[i];
+        }
+        const std::string mpcBackend = node_->declare_parameter<std::string>(
+            "mpc_backend", "underact");
+        config.mpcBackend = (mpcBackend == "underact" || mpcBackend == "underactuated")
+            ? MpcBackendKind::Underact
+            : MpcBackendKind::FullyAct;
+        config.underact.mass = mass_;
+        config.underact.controlDt = controlDt_;
+        config.underact.armVelocityLimit = node_->declare_parameter<double>(
+            "arm_velocity_limit", 0.5236);
+        config.underact.maxThrust = node_->declare_parameter<double>(
+            "max_thrust", 92.0);
+        config.underact.maxTorque = node_->declare_parameter<double>(
+            "max_torque", 10.0);
+        config.underact.maxWarmStartAge = node_->declare_parameter<double>(
+            "max_warm_start_age", 0.1);
+        config.underact.maxShiftStages = node_->declare_parameter<int>(
+            "max_shift_stages", 16);
+        config.underact.maxConsecutiveFailures = node_->declare_parameter<int>(
+            "max_consecutive_solver_failures", 2);
+        config.underact.coldStartQpAfterFailure = node_->declare_parameter<bool>(
+            "qp_cold_start_after_failure", true);
+        warmUpEnabled_ = node_->declare_parameter<bool>("warmup_enabled", true);
+        warmUpInterval_ = node_->declare_parameter<double>("warmup_interval", 0.05);
+        warmUpMaxStateAge_ = node_->declare_parameter<double>("warmup_max_state_age", 0.1);
+        RCLCPP_INFO(
+            node_->get_logger(), "mpc_backend=%s", mpcBackend.c_str());
+        config.baseOffset = Vec3d(
+            node_->declare_parameter<double>("base_offset_x", 0.0),
+            node_->declare_parameter<double>("base_offset_y", 0.0),
+            node_->declare_parameter<double>("base_offset_z", 0.0));
+        config.minBaseHeight = node_->declare_parameter<double>("min_base_height", 0.3);
+        config.hoverHomeEnabled = node_->declare_parameter<bool>("hover_home_enabled", false);
+        config.hoverHome = Vec3d(
+            node_->declare_parameter<double>("hover_home_x", 0.0),
+            node_->declare_parameter<double>("hover_home_y", 0.0),
+            node_->declare_parameter<double>("hover_home_z", 0.0));
+        config.graspOffset = poseFromXyzRpy(
+            Vec3d(
+                node_->declare_parameter<double>("grasp_offset_x", 0.0),
+                node_->declare_parameter<double>("grasp_offset_y", 0.0),
+                node_->declare_parameter<double>("grasp_offset_z", 0.0)),
+            node_->declare_parameter<double>("grasp_roll", 0.0),
+            node_->declare_parameter<double>("grasp_pitch", 0.0),
+            node_->declare_parameter<double>("grasp_yaw", 0.0));
+        config.pbvs.preGraspOffset = node_->declare_parameter<double>("pre_grasp_offset", 0.12);
+        config.pbvs.positionTolerance = node_->declare_parameter<double>("align_position_tolerance", 0.015);
+        config.pbvs.rotationTolerance = node_->declare_parameter<double>("align_rotation_tolerance", 0.035);
+        config.approachPositionTolerance = node_->declare_parameter<double>(
+            "approach_position_tolerance", 0.06);
+        config.approachRotationTolerance = node_->declare_parameter<double>(
+            "approach_rotation_tolerance", 0.2);
+        config.basePositionGain = node_->declare_parameter<double>(
+            "base_position_gain", 0.0);
+        config.basePositionLimit = node_->declare_parameter<double>(
+            "base_position_limit", 0.06);
+        config.basePositionSlew = node_->declare_parameter<double>(
+            "base_position_slew", 0.05);
+        config.jointSpeedScale = node_->declare_parameter<double>(
+            "joint_speed_scale", 1.0);
+        config.tipFeedbackGain = node_->declare_parameter<double>(
+            "tip_feedback_gain", 0.0);
+        config.tipFeedbackLimit = node_->declare_parameter<double>(
+            "tip_feedback_limit", 0.02);
+        config.tipFeedbackSlew = node_->declare_parameter<double>(
+            "tip_feedback_slew", 0.02);
+        config.tipFeedbackIntegralGain = node_->declare_parameter<double>(
+            "tip_feedback_integral_gain", 0.0);
+        controller_ = std::make_unique<GraspController>(config);
+        if (!controller_->initialize()) {
+            RCLCPP_ERROR(node_->get_logger(), "grasp MPC initialization failed; hover only");
+        }
+
+        AttitudeControllerParams attitudeParams;
+        attitudeParams.maxTilt = node_->declare_parameter<double>("attitude_max_tilt", 0.45);
+        attitudeParams.maxThrust = config.underact.maxThrust;
+        attitudeController_ = std::make_unique<AttitudeController>(attitudeParams);
+
+        missionConfig_.preGrasp = preGrasp_;
+        missionConfig_.targetStableDuration = node_->declare_parameter<double>("target_stable_duration", 0.3);
+        missionConfig_.targetLostTimeout = node_->declare_parameter<double>("target_lost_timeout", 0.5);
+        missionConfig_.approachTimeout = node_->declare_parameter<double>("approach_timeout", 10.0);
+        missionConfig_.alignTimeout = node_->declare_parameter<double>("align_timeout", 5.0);
+        missionConfig_.alignStableDuration = node_->declare_parameter<double>(
+            "align_stable_duration", 0.2);
+        missionConfig_.closeTimeout = node_->declare_parameter<double>("close_timeout", 1.0);
+        missionConfig_.liftDuration = node_->declare_parameter<double>("lift_duration", 1.0);
+        missionConfig_.liftHeight = node_->declare_parameter<double>("lift_height", 0.05);
+        missionConfig_.verifyTimeout = node_->declare_parameter<double>("verify_timeout", 1.5);
+        missionConfig_.placeDuration = node_->declare_parameter<double>("place_duration", 1.0);
+        missionConfig_.retreatDuration = node_->declare_parameter<double>("retreat_duration", 1.0);
+        missionConfig_.maxRetries = node_->declare_parameter<int>("max_retries", 3);
+        missionConfig_.gripperOpen = node_->declare_parameter<double>(
+            "gripper_open", 1.0);
+        missionConfig_.gripperClosed = node_->declare_parameter<double>(
+            "gripper_closed", 0.0);
+        missionConfig_.gripperClosedPosition = node_->declare_parameter<double>(
+            "gripper_closed_position", 0.01);
+        payloadMass_ = node_->declare_parameter<double>("payload_mass", 0.05);
+        payloadCom_ = Vec3d(
+            node_->declare_parameter<double>("payload_com_x", 0.0),
+            node_->declare_parameter<double>("payload_com_y", 0.0),
+            node_->declare_parameter<double>("payload_com_z", 0.0));
+        assumeGraspSuccess_ = node_->declare_parameter<bool>("assume_grasp_success", false);
+        mission_ = std::make_unique<GraspMission>(missionConfig_);
+
+        GraspVerifierConfig verifierConfig;
+        verifierConfig.closedPosition = missionConfig_.gripperClosedPosition;
+        verifierConfig.positionTolerance = node_->declare_parameter<double>(
+            "verify_position_tolerance", 0.02);
+        verifierConfig.rotationTolerance = node_->declare_parameter<double>(
+            "verify_rotation_tolerance", 0.1);
+        verifierConfig.stableDuration = node_->declare_parameter<double>(
+            "verify_stable_duration", 0.2);
+        verifierConfig.minEffort = node_->declare_parameter<double>("verify_min_effort", 0.0);
+        verifierConfig.requireVision = node_->declare_parameter<bool>(
+            "verify_require_vision", true);
+        verifierConfig.requireEffort = node_->declare_parameter<bool>(
+            "verify_require_effort", false);
+        verifierConfig.minObjectRise = node_->declare_parameter<double>(
+            "verify_min_object_rise", 0.02);
+        verifier_ = std::make_unique<GraspVerifier>(verifierConfig);
+
+        SafetyConfig safetyConfig;
+        safetyConfig.maxTilt = node_->declare_parameter<double>("max_tilt", 0.5);
+        safetyConfig.odomTimeout = node_->declare_parameter<double>("odom_timeout", 0.05);
+        safetyConfig.jointTimeout = node_->declare_parameter<double>("joint_timeout", 0.05);
+        safetyConfig.maxSolveTimeMs = node_->declare_parameter<double>("max_solve_time_ms", 20.0);
+        safetyConfig.minClearance = node_->declare_parameter<double>("min_clearance", 0.15);
+        safetyConfig.solverHoldFailures = node_->declare_parameter<int>(
+            "solver_hold_failures", 2);
+        safetyConfig.maxSolverFailures = node_->declare_parameter<int>(
+            "max_solver_failures", 5);
+        safetyConfig.maxRecoveryEpisodes = node_->declare_parameter<int>(
+            "max_solver_recoveries", 3);
+        safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig);
+    }
+
+    void initRos_() {
+        odomSub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
+            "odom_world", 20,
+            [this](const nav_msgs::msg::Odometry::SharedPtr msg) { onOdom_(msg); });
+        jointSub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
+            "joint_states", 50,
+            [this](const sensor_msgs::msg::JointState::SharedPtr msg) { onJoint_(msg); });
+        targetSub_ = node_->create_subscription<arcmsgs::msg::TargetPose>(
+            "perception/object_pose", 10,
+            [this](const arcmsgs::msg::TargetPose::SharedPtr msg) { onTarget_(msg); });
+        tipSub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
+            "grasp/tip_pose", 20,
+            [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg) { onTip_(msg); });
+        commandSub_ = node_->create_subscription<arcmsgs::msg::GraspCommand>(
+            "grasp/command", 10,
+            [this](const arcmsgs::msg::GraspCommand::SharedPtr msg) { onCommand_(msg); });
+        estopSub_ = node_->create_subscription<std_msgs::msg::Bool>(
+            "safety/estop", 10,
+            [this](const std_msgs::msg::Bool::SharedPtr msg) { emergencyStop_ = msg->data; });
+
+        uamCommandPub_ = node_->create_publisher<arcmsgs::msg::UamCommand>("control/uam_cmd", 10);
+        attitudeCommandPub_ = node_->create_publisher<arcmsgs::msg::AttitudeCommand>("control/attitude_cmd", 10);
+        statePub_ = node_->create_publisher<arcmsgs::msg::GraspState>("grasp/state", 10);
+        eePosePub_ = node_->create_publisher<geometry_msgs::msg::PoseStamped>("grasp/ee_pose", 10);
+
+        controlTimer_ = node_->create_wall_timer(
+            std::chrono::duration<double>(controlDt_),
+            [this]() { controlTimerCallback_(); });
+    }
+
+    void onOdom_(const nav_msgs::msg::Odometry::SharedPtr msg) {
+        const auto& pose = msg->pose.pose;
+        const auto& twist = msg->twist.twist;
+        const Vec3d position(pose.position.x, pose.position.y, pose.position.z);
+        const Vec3d velocity(twist.linear.x, twist.linear.y, twist.linear.z);
+        const Vec3d angularVelocity(
+            twist.angular.x, twist.angular.y, twist.angular.z);
+        Eigen::Quaterniond orientation(
+            pose.orientation.w, pose.orientation.x,
+            pose.orientation.y, pose.orientation.z);
+        if (!position.allFinite() || !velocity.allFinite()
+            || !angularVelocity.allFinite()
+            || !orientation.coeffs().allFinite()
+            || orientation.squaredNorm() < 1e-6) {
+            RCLCPP_WARN_THROTTLE(
+                node_->get_logger(), *node_->get_clock(), 1000,
+                "reject invalid odometry");
+            return;
+        }
+        orientation.normalize();
+        state_.position = position;
+        state_.orientation = orientation;
+        state_.velocity = velocity;
+        state_.angularVelocity = angularVelocity;
+        state_.stamp = rclcpp::Time(msg->header.stamp).seconds();
+        lastOdomStamp_ = state_.stamp > 0.0 ? state_.stamp : node_->now().seconds();
+        hasOdom_ = true;
+    }
+
+    void onJoint_(const sensor_msgs::msg::JointState::SharedPtr msg) {
+        for (size_t i = 0; i < jointNames_.size() && i < 4; ++ i) {
+            const auto it = std::find(msg->name.begin(), msg->name.end(), jointNames_[i]);
+            if (it == msg->name.end()) {
+                continue;
+            }
+            const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), it));
+            if (index < msg->position.size() && std::isfinite(msg->position[index])) {
+                state_.jointPosition[static_cast<int>(i)] = msg->position[index];
+            }
+            if (index < msg->velocity.size() && std::isfinite(msg->velocity[index])) {
+                state_.jointVelocity[static_cast<int>(i)] = msg->velocity[index];
+            }
+        }
+
+        const auto left = std::find(msg->name.begin(), msg->name.end(), "arm_lfinger_joint");
+        const auto right = std::find(msg->name.begin(), msg->name.end(), "arm_rfinger_joint");
+        double gripperSum = 0.0;
+        double effortSum = 0.0;
+        int gripperCount = 0;
+        if (left != msg->name.end()) {
+            const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), left));
+            if (index < msg->position.size() && std::isfinite(msg->position[index])) {
+                gripperSum += msg->position[index];
+                ++ gripperCount;
+            }
+            if (index < msg->effort.size() && std::isfinite(msg->effort[index])) {
+                effortSum += msg->effort[index];
+            }
+        }
+        if (right != msg->name.end()) {
+            const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), right));
+            if (index < msg->position.size() && std::isfinite(msg->position[index])) {
+                gripperSum += msg->position[index];
+                ++ gripperCount;
+            }
+            if (index < msg->effort.size() && std::isfinite(msg->effort[index])) {
+                effortSum += msg->effort[index];
+            }
+        }
+        if (gripperCount > 0) {
+            state_.gripper = gripperSum / static_cast<double>(gripperCount);
+            gripperEffort_ = effortSum / static_cast<double>(gripperCount);
+        }
+        lastJointStamp_ = node_->now().seconds();
+        hasJoint_ = true;
+    }
+
+    void onTip_(const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
+        const Vec3d tip(
+            msg->pose.position.x, msg->pose.position.y, msg->pose.position.z);
+        if (!tip.allFinite()) {
+            return;
+        }
+        measuredTip_ = tip;
+        measuredTipStamp_ = node_->now().seconds();
+        hasMeasuredTip_ = true;
+        if (controller_ != nullptr) {
+            controller_->setTipMeasurement(tip, node_->now().seconds());
+        }
+    }
+
+    void onTarget_(const arcmsgs::msg::TargetPose::SharedPtr msg) {
+        const double now = node_->now().seconds();
+        const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0
+            ? rclcpp::Time(msg->header.stamp).seconds() : now;
+        GraspTarget target;
+        target.stamp = stamp;
+        target.targetId = msg->target_id;
+        target.pose = poseFromXyzQuaternion(
+            Vec3d(msg->pose.position.x, msg->pose.position.y, msg->pose.position.z),
+            Eigen::Quaterniond(
+                msg->pose.orientation.w, msg->pose.orientation.x,
+                msg->pose.orientation.y, msg->pose.orientation.z).normalized());
+        target.linearVelocity = Vec3d(msg->twist.linear.x, msg->twist.linear.y, msg->twist.linear.z);
+        target.angularVelocity = Vec3d(msg->twist.angular.x, msg->twist.angular.y, msg->twist.angular.z);
+        target.confidence = msg->confidence;
+        target.age = std::max(msg->age_s, now - stamp);
+        target.valid = msg->valid
+            && target.pose.translation().z() >= minTargetZ_;
+
+        lastTarget_ = target;
+        lastTargetStamp_ = now;
+        if (msg->valid) {
+            lastTargetYaw_ = rpyFromQuaternion(Eigen::Quaterniond(target.pose.linear()))[2];
+        }
+        targetReceived_ = target.valid;
+
+        if (controller_ != nullptr) {
+            controller_->setTarget(target, now);
+        }
+    }
+
+    void onCommand_(const arcmsgs::msg::GraspCommand::SharedPtr msg) {
+        const double now = node_->now().seconds();
+        switch (msg->command) {
+            case arcmsgs::msg::GraspCommand::COMMAND_START:
+                mission_->start(msg->target_id, now);
+                if (verifier_ != nullptr) {
+                    verifier_->reset();
+                }
+                if (safetyMonitor_ != nullptr) {
+                    safetyMonitor_->reset();
+                }
+                break;
+            case arcmsgs::msg::GraspCommand::COMMAND_RETRY:
+                mission_->retry(now);
+                if (verifier_ != nullptr) {
+                    verifier_->reset();
+                }
+                if (safetyMonitor_ != nullptr) {
+                    safetyMonitor_->reset();
+                }
+                break;
+            case arcmsgs::msg::GraspCommand::COMMAND_ABORT:
+                mission_->abort(now, GraspResult::RETRYABLE, "operator abort");
+                if (verifier_ != nullptr) {
+                    verifier_->reset();
+                }
+                if (controller_ != nullptr) {
+                    controller_->reset();
+                    controller_->clearPayload();
+                }
+                if (safetyMonitor_ != nullptr) {
+                    safetyMonitor_->reset();
+                }
+                payloadActive_ = false;
+                break;
+            case arcmsgs::msg::GraspCommand::COMMAND_HOME:
+                mission_->reset(now);
+                if (verifier_ != nullptr) {
+                    verifier_->reset();
+                }
+                if (controller_ != nullptr) {
+                    controller_->reset();
+                    controller_->clearPayload();
+                }
+                if (safetyMonitor_ != nullptr) {
+                    safetyMonitor_->reset();
+                }
+                payloadActive_ = false;
+                break;
+            default:
+                break;
+        }
+    }
+
+    void controlTimerCallback_() {
+        if (!hasOdom_ || !hasJoint_) {
+            return;
+        }
+
+        const auto tickStart = std::chrono::steady_clock::now();
+        double measuredDt = controlDt_;
+        if (lastTickTime_.time_since_epoch().count() > 0) {
+            const double period = std::chrono::duration<double>(
+                tickStart - lastTickTime_).count();
+            tickPeriodMs_ = period * 1000.0;
+            measuredDt = std::clamp(period, 0.001, 0.1);
+        }
+        lastTickTime_ = tickStart;
+
+        const double now = node_->now().seconds();
+        const bool targetValid = targetReceived_ && lastTarget_.valid
+            && (now - lastTargetStamp_) <= targetTimeout_;
+
+        bool objectSecured = assumeGraspSuccess_;
+        if (verifier_ != nullptr && controller_ != nullptr) {
+            const EeState ee = controller_->kinematics().forwardKinematics(state_, false);
+            GraspVerifierInput verifierInput;
+            verifierInput.now = now;
+            verifierInput.targetValid = targetValid;
+            verifierInput.targetPose = lastTarget_.pose;
+            verifierInput.eePose = poseFromXyzQuaternion(ee.position, ee.orientation);
+            verifierInput.gripperPosition = state_.gripper;
+            verifierInput.gripperEffort = gripperEffort_;
+            objectSecured = verifier_->update(verifierInput) || assumeGraspSuccess_;
+        }
+
+        const bool payloadPhase = mission_->state() == GraspState::LIFT
+            || mission_->state() == GraspState::VERIFY
+            || mission_->state() == GraspState::PLACE;
+        if (controller_ != nullptr) {
+            if (objectSecured && payloadPhase && !payloadActive_) {
+                controller_->setPayload(payloadMass_, payloadCom_);
+                payloadActive_ = true;
+            } else if ((!objectSecured || !payloadPhase) && payloadActive_) {
+                controller_->clearPayload();
+                payloadActive_ = false;
+            }
+        }
+
+        const GraspMissionInput missionInput = makeMissionInput_(now, targetValid, objectSecured);
+        SafetyInput safetyInput;
+        safetyInput.now = now;
+        safetyInput.odomStamp = lastOdomStamp_;
+        safetyInput.jointStamp = lastJointStamp_;
+        safetyInput.targetStamp = lastTargetStamp_;
+        safetyInput.hasState = hasOdom_ && hasJoint_;
+        safetyInput.targetValid = targetValid;
+        safetyInput.solverStatus = controller_ != nullptr && controller_->initialized()
+            ? controller_->solverStatus() : 0;
+        safetyInput.solveTimeMs = controller_ != nullptr && controller_->initialized()
+            ? controller_->solveTimeMs() : 0.0;
+        safetyInput.state = state_;
+        safetyInput.battery = 1.0;
+        safetyInput.communicationOk = true;
+        safetyInput.emergencyStop = emergencyStop_;
+        const SafetyOutput safety = safetyMonitor_->tick(safetyInput);
+        ++ safetyTicks_;
+        if (safety.action == SafetyAction::HOLD
+            || safety.action == SafetyAction::RECOVER) {
+            ++ safetyHoldTicks_;
+        }
+        if (now - lastSafetyDebug_ > 1.0) {
+            std::fprintf(stderr,
+                "SAFETY action=%d reason=%s odomAge=%.3f jointAge=%.3f targetAge=%.3f hold=%d/%d solve=%.1fms pre=%.1fms update=%.1fms period=%.1fms calls=%d avg=%.1fms max=%.1fms\n",
+                static_cast<int>(safety.action), safety.reason.c_str(),
+                now - lastOdomStamp_, now - lastJointStamp_, now - lastTargetStamp_,
+                safetyHoldTicks_, safetyTicks_, controller_ ? controller_->solveTimeMs() : 0.0,
+                controller_ ? controller_->preSolveMs() : 0.0,
+                controller_ ? controller_->updateMs() : 0.0,
+                tickPeriodMs_, updateCalls_,
+                updateCalls_ > 0 ? updateSumMs_ / updateCalls_ : 0.0, updateMaxMs_);
+            safetyTicks_ = 0;
+            safetyHoldTicks_ = 0;
+            updateCalls_ = 0;
+            updateSumMs_ = 0.0;
+            updateMaxMs_ = 0.0;
+            lastSafetyDebug_ = now;
+        }
+
+        UamCommand command;
+        GraspMissionOutput output;
+        if (safety.action == SafetyAction::ABORT || safety.action == SafetyAction::LAND) {
+            mission_->abort(now, GraspResult::FATAL, safety.reason);
+            output.state = GraspState::ABORT;
+            output.result = GraspResult::FATAL;
+            output.targetId = mission_->targetId();
+            output.detail = safety.reason;
+            output.gripper = missionConfig_.gripperOpen;
+            output.active = false;
+            command = hoverCommand_();
+            command.gripper = output.gripper;
+        } else if (safety.action == SafetyAction::RECOVER) {
+            output.state = GraspState::RECOVER;
+            output.result = GraspResult::RETRYABLE;
+            output.targetId = mission_->targetId();
+            output.detail = safety.reason;
+            const bool holdingObject = mission_->state() == GraspState::CLOSE
+                || mission_->state() == GraspState::LIFT
+                || mission_->state() == GraspState::VERIFY
+                || mission_->state() == GraspState::PLACE;
+            output.gripper = holdingObject
+                ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
+            output.active = false;
+            command = hoverCommand_();
+            command.gripper = output.gripper;
+            if (warmUpEnabled_ && controller_ != nullptr && controller_->initialized()
+                && now - lastOdomStamp_ <= warmUpMaxStateAge_
+                && now - lastJointStamp_ <= warmUpMaxStateAge_) {
+                controller_->warmUp(state_, measuredDt);
+                lastWarmUpTime_ = now;
+            }
+        } else if (safety.action == SafetyAction::HOLD) {
+            output.state = mission_->state();
+            output.result = GraspResult::RETRYABLE;
+            output.targetId = mission_->targetId();
+            output.detail = safety.reason;
+            const bool holdingObject = output.state == GraspState::CLOSE
+                || output.state == GraspState::LIFT
+                || output.state == GraspState::VERIFY
+                || output.state == GraspState::PLACE;
+            output.gripper = holdingObject
+                ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
+            output.active = false;
+            command = hoverCommand_();
+            command.gripper = output.gripper;
+        } else {
+            output = mission_->tick(missionInput);
+            if (now - lastPreGraspDebug_ > 0.5) {
+                lastPreGraspDebug_ = now;
+                std::fprintf(stderr,
+                    "PRE state=%d preGrasp=%d gripper=%.2f eeOffsetZ=%.3f targetValid=%d\n",
+                    static_cast<int>(output.state), output.preGrasp ? 1 : 0,
+                    output.gripper, output.eeOffset.z(), targetValid ? 1 : 0);
+            }
+            if (output.state == GraspState::LIFT
+                && lastMissionState_ != GraspState::LIFT
+                && verifier_ != nullptr) {
+                verifier_->reset();
+            }
+            lastMissionState_ = output.state;
+            bool solved = false;
+            if (output.active && targetValid
+                && controller_ != nullptr && controller_->initialized()) {
+                const auto updateStart = std::chrono::steady_clock::now();
+                controller_->setHoldTip(output.state == GraspState::CLOSE);
+                solved = controller_->update(
+                    state_, now, measuredDt, output.gripper, output.preGrasp, output.eeOffset, command);
+                const double updateMs = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - updateStart).count();
+                ++ updateCalls_;
+                updateSumMs_ += updateMs;
+                updateMaxMs_ = std::max(updateMaxMs_, updateMs);
+            } else if (output.state == GraspState::DONE && controller_ != nullptr) {
+                solved = controller_->hold(state_, output.gripper, command);
+            }
+            if (!solved) {
+                command = hoverCommand_();
+                command.gripper = output.gripper;
+            }
+        }
+
+        const bool warmUpState = output.state == GraspState::IDLE
+            || output.state == GraspState::SEARCH;
+        if (warmUpEnabled_ && warmUpState && !output.active
+            && controller_ != nullptr && controller_->initialized()
+            && now - lastOdomStamp_ <= warmUpMaxStateAge_
+            && now - lastJointStamp_ <= warmUpMaxStateAge_
+            && now - lastWarmUpTime_ >= warmUpInterval_) {
+            controller_->warmUp(state_, measuredDt);
+            lastWarmUpTime_ = now;
+        }
+
+        publishEndEffector_();
+        double commandYaw = lastTargetYaw_;
+        if (output.active) {
+            hasHoverYaw_ = true;
+            hoverYaw_ = lastTargetYaw_;
+        } else if (!hasHoverYaw_) {
+            hoverYaw_ = 0.0;
+            hasHoverYaw_ = true;
+        }
+        commandYaw = hoverYaw_;
+        publishCommand_(command, commandYaw);
+        publishState_(output);
+    }
+
+    GraspMissionInput makeMissionInput_(double now, bool targetValid, bool objectSecured) const {
+        GraspMissionInput input;
+        input.now = now;
+        input.targetValid = targetValid;
+        input.targetAge = targetValid ? now - lastTargetStamp_ : 1e6;
+        input.gripperClosed = state_.gripper <= missionConfig_.gripperClosedPosition;
+        input.objectSecured = objectSecured;
+        input.mpcFault = controller_ == nullptr || !controller_->initialized();
+        if (targetValid && controller_ != nullptr && controller_->initialized()) {
+            const bool approachPhase = mission_->state() == GraspState::APPROACH_VISUAL
+                || mission_->state() == GraspState::APPROACH_GLOBAL;
+            input.aligned = controller_->converged(state_, lastTarget_, approachPhase);
+        }
+        return input;
+    }
+
+    UamCommand hoverCommand_() {
+        if (controller_ != nullptr) {
+            UamCommand command = controller_->hoverCommand(state_);
+            command.gripper = state_.gripper;
+            return command;
+        }
+        UamCommand command;
+        command.force = Vec3d(0.0, 0.0, mass_ * 9.81 * hoverThrustScale_);
+        command.torque.setZero();
+        command.joint = state_.jointPosition;
+        command.gripper = state_.gripper;
+        command.mode = 0;
+        command.backend = MpcBackendKind::FullyAct;
+        return command;
+    }
+
+    void publishEndEffector_() {
+        if (controller_ == nullptr) {
+            return;
+        }
+        const EeState ee = controller_->kinematics().forwardKinematics(state_, false);
+        geometry_msgs::msg::PoseStamped pose;
+        pose.header.stamp = node_->now();
+        pose.header.frame_id = "world";
+        pose.pose.position.x = ee.position.x();
+        pose.pose.position.y = ee.position.y();
+        pose.pose.position.z = ee.position.z();
+        pose.pose.orientation.w = ee.orientation.w();
+        pose.pose.orientation.x = ee.orientation.x();
+        pose.pose.orientation.y = ee.orientation.y();
+        pose.pose.orientation.z = ee.orientation.z();
+        eePosePub_->publish(pose);
+    }
+
+    void publishCommand_(const UamCommand& command, double yaw) {
+        arcmsgs::msg::UamCommand message;
+        message.header.stamp = node_->now();
+        message.header.frame_id = "world";
+        message.force.x = command.force.x();
+        message.force.y = command.force.y();
+        message.force.z = command.force.z();
+        message.torque.x = command.torque.x();
+        message.torque.y = command.torque.y();
+        message.torque.z = command.torque.z();
+        for (int i = 0; i < 4; ++ i) {
+            message.arm_joint[i] = command.joint[i];
+        }
+        message.gripper = command.gripper;
+        message.mode = command.mode;
+        uamCommandPub_->publish(message);
+
+        if (command.backend == MpcBackendKind::Underact) {
+            arcmsgs::msg::AttitudeCommand attitude;
+            attitude.header = message.header;
+            attitude.orientation.w = command.orientation.w();
+            attitude.orientation.x = command.orientation.x();
+            attitude.orientation.y = command.orientation.y();
+            attitude.orientation.z = command.orientation.z();
+            attitude.thrust = command.thrust;
+            attitude.torque.x = command.torque.x();
+            attitude.torque.y = command.torque.y();
+            attitude.torque.z = command.torque.z();
+            for (int i = 0; i < 4; ++ i) {
+                attitude.arm_joint[i] = command.joint[i];
+            }
+            attitude.gripper = command.gripper;
+            attitude.mode = arcmsgs::msg::AttitudeCommand::MODE_DIRECT_TORQUE;
+            attitudeCommandPub_->publish(attitude);
+            return;
+        }
+
+        const AttitudeSetpoint setpoint = attitudeController_->compute(command.force, yaw);
+        if (!setpoint.valid) {
+            return;
+        }
+        arcmsgs::msg::AttitudeCommand attitude;
+        attitude.header = message.header;
+        attitude.orientation.w = setpoint.orientation.w();
+        attitude.orientation.x = setpoint.orientation.x();
+        attitude.orientation.y = setpoint.orientation.y();
+        attitude.orientation.z = setpoint.orientation.z();
+        attitude.thrust = setpoint.thrust;
+        attitude.torque.x = command.torque.x();
+        attitude.torque.y = command.torque.y();
+        attitude.torque.z = command.torque.z();
+        for (int i = 0; i < 4; ++ i) {
+            attitude.arm_joint[i] = command.joint[i];
+        }
+        attitude.gripper = command.gripper;
+        attitude.mode = arcmsgs::msg::AttitudeCommand::MODE_NEWTON_THRUST;
+        attitudeCommandPub_->publish(attitude);
+    }
+
+    void publishState_(const GraspMissionOutput& output) {
+        arcmsgs::msg::GraspState message;
+        message.header.stamp = node_->now();
+        message.target_id = output.targetId;
+        message.state = static_cast<uint8_t>(output.state);
+        message.result = static_cast<uint8_t>(output.result);
+        message.detail = output.detail;
+        statePub_->publish(message);
+    }
+
+    rclcpp::Node::SharedPtr node_;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSub_;
+    rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointSub_;
+    rclcpp::Subscription<arcmsgs::msg::TargetPose>::SharedPtr targetSub_;
+    rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr tipSub_;
+    GraspState lastMissionState_{GraspState::IDLE};
+    double lastPreGraspDebug_{-1.0};
+    double lastSafetyDebug_{-1.0};
+    int safetyTicks_{0};
+    int safetyHoldTicks_{0};
+    int updateCalls_{0};
+    double updateSumMs_{0.0};
+    double updateMaxMs_{0.0};
+    double tickPeriodMs_{0.0};
+    std::chrono::steady_clock::time_point lastTickTime_{};
+    bool warmUpEnabled_{true};
+    double warmUpInterval_{0.05};
+    double warmUpMaxStateAge_{0.1};
+    double lastWarmUpTime_{-1.0};
+    rclcpp::Subscription<arcmsgs::msg::GraspCommand>::SharedPtr commandSub_;
+    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estopSub_;
+    rclcpp::Publisher<arcmsgs::msg::UamCommand>::SharedPtr uamCommandPub_;
+    rclcpp::Publisher<arcmsgs::msg::AttitudeCommand>::SharedPtr attitudeCommandPub_;
+    rclcpp::Publisher<arcmsgs::msg::GraspState>::SharedPtr statePub_;
+    rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr eePosePub_;
+    rclcpp::TimerBase::SharedPtr controlTimer_;
+
+    std::unique_ptr<GraspController> controller_;
+    std::unique_ptr<AttitudeController> attitudeController_;
+    std::unique_ptr<GraspMission> mission_;
+    std::unique_ptr<GraspVerifier> verifier_;
+    std::unique_ptr<SafetyMonitor> safetyMonitor_;
+    UamState state_;
+    GraspTarget lastTarget_;
+    GraspMissionConfig missionConfig_;
+    std::vector<std::string> jointNames_;
+
+    double controlRate_{100.0};
+    double controlDt_{0.01};
+    double targetTimeout_{0.5};
+    double minTargetZ_{0.0};
+    Vec3d measuredTip_{Vec3d::Zero()};
+    double measuredTipStamp_{0.0};
+    bool hasMeasuredTip_{false};
+    double mass_{4.3};
+    double hoverThrustScale_{1.0};
+    double payloadMass_{0.05};
+    Vec3d payloadCom_{Vec3d::Zero()};
+    bool payloadActive_{false};
+    bool preGrasp_{true};
+    bool hasOdom_{false};
+    bool hasJoint_{false};
+    bool hasHoverYaw_{false};
+    double hoverYaw_{0.0};
+    bool targetReceived_{false};
+    bool assumeGraspSuccess_{false};
+    bool emergencyStop_{false};
+    double lastOdomStamp_{0.0};
+    double lastJointStamp_{0.0};
+    double lastTargetStamp_{0.0};
+    double lastTargetYaw_{0.0};
+    double gripperEffort_{0.0};
+};
+
+} // arc
