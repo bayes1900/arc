@@ -11,6 +11,7 @@
 #include <arcmsgs/msg/attitude_command.hpp>
 #include <arcmsgs/msg/grasp_command.hpp>
 #include <arcmsgs/msg/grasp_state.hpp>
+#include <arcmsgs/msg/lio_status.hpp>
 #include <arcmsgs/msg/target_pose.hpp>
 #include <arcmsgs/msg/uam_command.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -45,9 +47,16 @@ private:
 
         targetTimeout_ = node_->declare_parameter<double>("target_timeout", 0.5);
         minTargetZ_ = node_->declare_parameter<double>("min_target_z", 0.0);
+        baseFrame_ = node_->declare_parameter<std::string>("base_frame", "base_link");
+        worldFrame_ = node_->declare_parameter<std::string>("world_frame", "world");
+        lioStatusTopic_ = node_->declare_parameter<std::string>(
+            "lio_status_topic", "");
         preGrasp_ = node_->declare_parameter<bool>("pre_grasp", true);
         mass_ = node_->declare_parameter<double>("mass", 4.3);
         hoverThrustScale_ = node_->declare_parameter<double>("hover_thrust_scale", 1.0);
+        doneMpcHold_ = node_->declare_parameter<bool>("done_mpc_hold", false);
+        std::fprintf(stderr, "GRASP_PARAM done_mpc_hold=%d\n",
+            doneMpcHold_ ? 1 : 0);
 
         jointNames_ = node_->declare_parameter<std::vector<std::string>>(
             "joint_names",
@@ -61,7 +70,7 @@ private:
         GraspControllerConfig config;
         config.mass = mass_;
         config.fullyAct.mass = mass_;
-        config.preGrasp = preGrasp_;
+
         config.hoverThrustScale = hoverThrustScale_;
         config.hoverPositionGain = node_->declare_parameter<double>(
             "hover_position_gain", 4.0);
@@ -69,6 +78,16 @@ private:
             "hover_velocity_gain", 2.0);
         config.hoverMaxAcceleration = node_->declare_parameter<double>(
             "hover_max_acceleration", 6.0);
+        config.hoverAttitudeGain = node_->declare_parameter<double>(
+            "hover_attitude_gain", 10.0);
+        config.hoverRateGain = node_->declare_parameter<double>(
+            "hover_rate_gain", 3.0);
+        config.hoverHoldHome = node_->declare_parameter<bool>(
+            "hover_hold_home", false);
+        config.attitudeKi = node_->declare_parameter<double>(
+            "attitude_ki", 2.0);
+        config.attitudeIntegralLimit = node_->declare_parameter<double>(
+            "attitude_integral_limit", 2.0);
         config.torqueBias = Vec3d(
             node_->declare_parameter<double>("torque_bias_x", 0.0),
             node_->declare_parameter<double>("torque_bias_y", 0.0),
@@ -89,18 +108,22 @@ private:
         const std::string mpcBackend = node_->declare_parameter<std::string>(
             "mpc_backend", "underact");
         config.mpcBackend = (mpcBackend == "underact" || mpcBackend == "underactuated")
-            ? MpcBackendKind::Underact
+            ? MpcBackendKind::UnderAct
             : MpcBackendKind::FullyAct;
         config.underact.mass = mass_;
         config.underact.controlDt = controlDt_;
-        config.underact.armVelocityLimit = node_->declare_parameter<double>(
-            "arm_velocity_limit", 0.5236);
         config.underact.maxThrust = node_->declare_parameter<double>(
             "max_thrust", 92.0);
         config.underact.maxTorque = node_->declare_parameter<double>(
             "max_torque", 10.0);
+        config.underact.maxTilt = node_->declare_parameter<double>(
+            "attitude_max_tilt", 0.45);
+        config.underact.maxAngularVelocity = node_->declare_parameter<double>(
+            "mpc_max_angular_velocity", 2.0);
         config.underact.maxWarmStartAge = node_->declare_parameter<double>(
             "max_warm_start_age", 0.1);
+        config.underact.warmStartTrajectory = node_->declare_parameter<bool>(
+            "warm_start_trajectory", true);
         config.underact.maxShiftStages = node_->declare_parameter<int>(
             "max_shift_stages", 16);
         config.underact.maxConsecutiveFailures = node_->declare_parameter<int>(
@@ -112,54 +135,65 @@ private:
         warmUpMaxStateAge_ = node_->declare_parameter<double>("warmup_max_state_age", 0.1);
         RCLCPP_INFO(
             node_->get_logger(), "mpc_backend=%s", mpcBackend.c_str());
-        config.baseOffset = Vec3d(
-            node_->declare_parameter<double>("base_offset_x", 0.0),
-            node_->declare_parameter<double>("base_offset_y", 0.0),
-            node_->declare_parameter<double>("base_offset_z", 0.0));
         config.minBaseHeight = node_->declare_parameter<double>("min_base_height", 0.3);
-        config.hoverHomeEnabled = node_->declare_parameter<bool>("hover_home_enabled", false);
+        config.hoverHomeEnabled = node_->declare_parameter<bool>(
+            "hover_home_enabled", false);
         config.hoverHome = Vec3d(
             node_->declare_parameter<double>("hover_home_x", 0.0),
             node_->declare_parameter<double>("hover_home_y", 0.0),
             node_->declare_parameter<double>("hover_home_z", 0.0));
-        config.graspOffset = poseFromXyzRpy(
+        config.mpcRetryLimit = node_->declare_parameter<int>(
+            "mpc_retry_limit", 20);
+        config.recoveryTimeout = node_->declare_parameter<double>(
+            "recovery_timeout", 3.0);
+        config.graspOffset = misc::poseFromXyzRpy(
             Vec3d(
                 node_->declare_parameter<double>("grasp_offset_x", 0.0),
                 node_->declare_parameter<double>("grasp_offset_y", 0.0),
                 node_->declare_parameter<double>("grasp_offset_z", 0.0)),
             node_->declare_parameter<double>("grasp_roll", 0.0),
-            node_->declare_parameter<double>("grasp_pitch", 0.0),
+            node_->declare_parameter<double>("__pi__tch", 0.0),
             node_->declare_parameter<double>("grasp_yaw", 0.0));
-        config.pbvs.preGraspOffset = node_->declare_parameter<double>("pre_grasp_offset", 0.12);
-        config.pbvs.positionTolerance = node_->declare_parameter<double>("align_position_tolerance", 0.015);
-        config.pbvs.rotationTolerance = node_->declare_parameter<double>("align_rotation_tolerance", 0.035);
+        config.preGraspOffset = node_->declare_parameter<double>(
+            "pre_grasp_offset", 0.12);
+        config.alignPositionTolerance = node_->declare_parameter<double>(
+            "align_position_tolerance", 0.015);
+        config.alignRotationTolerance = node_->declare_parameter<double>(
+            "align_rotation_tolerance", 0.035);
         config.approachPositionTolerance = node_->declare_parameter<double>(
             "approach_position_tolerance", 0.06);
         config.approachRotationTolerance = node_->declare_parameter<double>(
             "approach_rotation_tolerance", 0.2);
-        config.basePositionGain = node_->declare_parameter<double>(
-            "base_position_gain", 0.0);
-        config.basePositionLimit = node_->declare_parameter<double>(
-            "base_position_limit", 0.06);
-        config.basePositionSlew = node_->declare_parameter<double>(
-            "base_position_slew", 0.05);
+        config.alignVerticalTolerance = node_->declare_parameter<double>(
+            "align_vertical_tolerance", 0.02);
+        config.approachVerticalTolerance = node_->declare_parameter<double>(
+            "approach_vertical_tolerance", 1.0);
+        config.lockTargetYaw = node_->declare_parameter<bool>(
+            "lock_target_yaw", false);
+        config.maxTargetAge = node_->declare_parameter<double>(
+            "max_target_age", 0.15);
+        maxTargetAge_ = config.maxTargetAge;
+        config.baseFilterTau = node_->declare_parameter<double>(
+            "base_filter_tau", 0.0);
+        config.grasp.toolOffset = Vec3d(
+            node_->declare_parameter<double>("tool_offset_x", 0.0110),
+            node_->declare_parameter<double>("tool_offset_y", -0.0321),
+            node_->declare_parameter<double>("tool_offset_z", -0.1855));
         config.jointSpeedScale = node_->declare_parameter<double>(
             "joint_speed_scale", 1.0);
-        config.tipFeedbackGain = node_->declare_parameter<double>(
-            "tip_feedback_gain", 0.0);
-        config.tipFeedbackLimit = node_->declare_parameter<double>(
-            "tip_feedback_limit", 0.02);
-        config.tipFeedbackSlew = node_->declare_parameter<double>(
-            "tip_feedback_slew", 0.02);
-        config.tipFeedbackIntegralGain = node_->declare_parameter<double>(
-            "tip_feedback_integral_gain", 0.0);
+        config.baseStationSlew = node_->declare_parameter<double>(
+            "base_station_slew", 0.2);
+        config.referenceLinearSpeed = node_->declare_parameter<double>(
+            "reference_linear_speed", 0.25);
+        config.referenceAngularSpeed = node_->declare_parameter<double>(
+            "reference_angular_speed", 0.5);
         controller_ = std::make_unique<GraspController>(config);
         if (!controller_->initialize()) {
             RCLCPP_ERROR(node_->get_logger(), "grasp MPC initialization failed; hover only");
         }
 
         AttitudeControllerParams attitudeParams;
-        attitudeParams.maxTilt = node_->declare_parameter<double>("attitude_max_tilt", 0.45);
+        attitudeParams.maxTilt = config.underact.maxTilt;
         attitudeParams.maxThrust = config.underact.maxThrust;
         attitudeController_ = std::make_unique<AttitudeController>(attitudeParams);
 
@@ -188,20 +222,13 @@ private:
             node_->declare_parameter<double>("payload_com_x", 0.0),
             node_->declare_parameter<double>("payload_com_y", 0.0),
             node_->declare_parameter<double>("payload_com_z", 0.0));
-        assumeGraspSuccess_ = node_->declare_parameter<bool>("assume_grasp_success", false);
         mission_ = std::make_unique<GraspMission>(missionConfig_);
 
         GraspVerifierConfig verifierConfig;
         verifierConfig.closedPosition = missionConfig_.gripperClosedPosition;
-        verifierConfig.positionTolerance = node_->declare_parameter<double>(
-            "verify_position_tolerance", 0.02);
-        verifierConfig.rotationTolerance = node_->declare_parameter<double>(
-            "verify_rotation_tolerance", 0.1);
         verifierConfig.stableDuration = node_->declare_parameter<double>(
             "verify_stable_duration", 0.2);
         verifierConfig.minEffort = node_->declare_parameter<double>("verify_min_effort", 0.0);
-        verifierConfig.requireVision = node_->declare_parameter<bool>(
-            "verify_require_vision", true);
         verifierConfig.requireEffort = node_->declare_parameter<bool>(
             "verify_require_effort", false);
         verifierConfig.minObjectRise = node_->declare_parameter<double>(
@@ -212,15 +239,19 @@ private:
         safetyConfig.maxTilt = node_->declare_parameter<double>("max_tilt", 0.5);
         safetyConfig.odomTimeout = node_->declare_parameter<double>("odom_timeout", 0.05);
         safetyConfig.jointTimeout = node_->declare_parameter<double>("joint_timeout", 0.05);
+        safetyConfig.maxTargetAge = maxTargetAge_;
         safetyConfig.maxSolveTimeMs = node_->declare_parameter<double>("max_solve_time_ms", 20.0);
-        safetyConfig.minClearance = node_->declare_parameter<double>("min_clearance", 0.15);
         safetyConfig.solverHoldFailures = node_->declare_parameter<int>(
             "solver_hold_failures", 2);
         safetyConfig.maxSolverFailures = node_->declare_parameter<int>(
             "max_solver_failures", 5);
         safetyConfig.maxRecoveryEpisodes = node_->declare_parameter<int>(
             "max_solver_recoveries", 3);
-        safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig);
+        safetyConfig.lioHoldTimeout = node_->declare_parameter<double>(
+            "lio_hold_timeout", 0.3);
+        safetyConfig.lioAbortTimeout = node_->declare_parameter<double>(
+            "lio_abort_timeout", 5.0);
+        safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig, config.grasp);
     }
 
     void initRos_() {
@@ -233,15 +264,20 @@ private:
         targetSub_ = node_->create_subscription<arcmsgs::msg::TargetPose>(
             "perception/object_pose", 10,
             [this](const arcmsgs::msg::TargetPose::SharedPtr msg) { onTarget_(msg); });
-        tipSub_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
-            "grasp/tip_pose", 20,
-            [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg) { onTip_(msg); });
         commandSub_ = node_->create_subscription<arcmsgs::msg::GraspCommand>(
             "grasp/command", 10,
             [this](const arcmsgs::msg::GraspCommand::SharedPtr msg) { onCommand_(msg); });
         estopSub_ = node_->create_subscription<std_msgs::msg::Bool>(
             "safety/estop", 10,
             [this](const std_msgs::msg::Bool::SharedPtr msg) { emergencyStop_ = msg->data; });
+        if (!lioStatusTopic_.empty()) {
+            lioStatusSub_ = node_->create_subscription<arcmsgs::msg::LioStatus>(
+                lioStatusTopic_, 10,
+                [this](const arcmsgs::msg::LioStatus::SharedPtr msg) {
+                    onLioStatus_(msg);
+                });
+            lioStatusEnabled_ = true;
+        }
 
         uamCommandPub_ = node_->create_publisher<arcmsgs::msg::UamCommand>("control/uam_cmd", 10);
         attitudeCommandPub_ = node_->create_publisher<arcmsgs::msg::AttitudeCommand>("control/attitude_cmd", 10);
@@ -280,6 +316,21 @@ private:
         state_.stamp = rclcpp::Time(msg->header.stamp).seconds();
         lastOdomStamp_ = state_.stamp > 0.0 ? state_.stamp : node_->now().seconds();
         hasOdom_ = true;
+        if (latencyTrace_ && (++ latencyStateCount_ % 10 == 0)) {
+            const double receiveTime = node_->now().seconds();
+            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::fprintf(stderr,
+                "LAT STATE_CTRL t=%.9f stamp=%.9f age=%.6f\n",
+                nowNs * 1e-9, state_.stamp, receiveTime - state_.stamp);
+        }
+    }
+
+    void onLioStatus_(const arcmsgs::msg::LioStatus::SharedPtr msg) {
+        lastLioStatusReceipt_ = node_->now().seconds();
+        lioStatusValid_ = msg->valid;
+        lioStatusDegraded_ = msg->degraded;
+        lioStatusReason_ = msg->reason;
     }
 
     void onJoint_(const sensor_msgs::msg::JointState::SharedPtr msg) {
@@ -330,48 +381,86 @@ private:
         hasJoint_ = true;
     }
 
-    void onTip_(const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
-        const Vec3d tip(
-            msg->pose.position.x, msg->pose.position.y, msg->pose.position.z);
-        if (!tip.allFinite()) {
-            return;
-        }
-        measuredTip_ = tip;
-        measuredTipStamp_ = node_->now().seconds();
-        hasMeasuredTip_ = true;
-        if (controller_ != nullptr) {
-            controller_->setTipMeasurement(tip, node_->now().seconds());
-        }
-    }
-
     void onTarget_(const arcmsgs::msg::TargetPose::SharedPtr msg) {
         const double now = node_->now().seconds();
+        const std::string& frameId = msg->header.frame_id;
+        const bool isBaseFrame = frameId == baseFrame_;
+        const bool isWorldFrame = frameId == worldFrame_;
+        if (!isBaseFrame && !isWorldFrame) {
+            ++ frameMismatchCount_;
+            if (now - lastFrameWarnTime_ > 2.0) {
+                lastFrameWarnTime_ = now;
+                std::fprintf(stderr,
+                    "TARGET_FRAME reject frame=%s expected=%s/%s total=%d\n",
+                    frameId.c_str(), baseFrame_.c_str(), worldFrame_.c_str(),
+                    frameMismatchCount_);
+            }
+            targetReceived_ = false;
+            return;
+        }
+        if (!hasOdom_) {
+            targetReceived_ = false;
+            return;
+        }
         const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0
             ? rclcpp::Time(msg->header.stamp).seconds() : now;
         GraspTarget target;
         target.stamp = stamp;
         target.targetId = msg->target_id;
-        target.pose = poseFromXyzQuaternion(
+        target.pose = misc::poseFromXyzQuaternion(
             Vec3d(msg->pose.position.x, msg->pose.position.y, msg->pose.position.z),
             Eigen::Quaterniond(
                 msg->pose.orientation.w, msg->pose.orientation.x,
                 msg->pose.orientation.y, msg->pose.orientation.z).normalized());
         target.linearVelocity = Vec3d(msg->twist.linear.x, msg->twist.linear.y, msg->twist.linear.z);
         target.angularVelocity = Vec3d(msg->twist.angular.x, msg->twist.angular.y, msg->twist.angular.z);
-        target.confidence = msg->confidence;
         target.age = std::max(msg->age_s, now - stamp);
-        target.valid = msg->valid
-            && target.pose.translation().z() >= minTargetZ_;
+
+        bool valid = msg->valid;
+        double targetWorldZ = target.pose.translation().z();
+        if (isBaseFrame) {
+            const Mat3d rotation = state_.orientation.toRotationMatrix();
+            targetWorldZ = (state_.position + rotation * target.pose.translation()).z();
+        }
+        const bool aboveMinZ = targetWorldZ >= minTargetZ_;
+        valid = valid && aboveMinZ;
+        if (msg->valid && aboveMinZ) {
+            targetWasHigh_ = true;
+        } else if (msg->valid && targetWasHigh_ && !aboveMinZ) {
+            targetWasHigh_ = false;
+            if (mission_ != nullptr) {
+                const GraspState missionState = mission_->state();
+                if (missionState != GraspState::IDLE
+                    && missionState != GraspState::DONE
+                    && missionState != GraspState::ABORT) {
+                    mission_->abort(now, GraspResult::FATAL, "object dropped");
+                }
+            }
+        }
+        target.valid = valid;
 
         lastTarget_ = target;
         lastTargetStamp_ = now;
+        if (isBaseFrame) {
+            const Mat3d rotation = state_.orientation.toRotationMatrix();
+            lastTargetWorld_ = target;
+            lastTargetWorld_.pose.translation() =
+                state_.position + rotation * target.pose.translation();
+            lastTargetWorld_.pose.linear() = rotation * target.pose.linear();
+        } else {
+            lastTargetWorld_ = target;
+        }
         if (msg->valid) {
-            lastTargetYaw_ = rpyFromQuaternion(Eigen::Quaterniond(target.pose.linear()))[2];
+            lastTargetYaw_ = misc::rpyFromQuaternion(Eigen::Quaterniond(target.pose.linear()))[2];
         }
         targetReceived_ = target.valid;
 
         if (controller_ != nullptr) {
-            controller_->setTarget(target, now);
+            if (isBaseFrame) {
+                controller_->setTargetBase(target);
+            } else {
+                controller_->setTarget(target, now);
+            }
         }
     }
 
@@ -379,6 +468,7 @@ private:
         const double now = node_->now().seconds();
         switch (msg->command) {
             case arcmsgs::msg::GraspCommand::COMMAND_START:
+                targetWasHigh_ = false;
                 mission_->start(msg->target_id, now);
                 if (verifier_ != nullptr) {
                     verifier_->reset();
@@ -434,31 +524,36 @@ private:
             return;
         }
 
-        const auto tickStart = std::chrono::steady_clock::now();
-        double measuredDt = controlDt_;
-        if (lastTickTime_.time_since_epoch().count() > 0) {
-            const double period = std::chrono::duration<double>(
-                tickStart - lastTickTime_).count();
-            tickPeriodMs_ = period * 1000.0;
-            measuredDt = std::clamp(period, 0.001, 0.1);
-        }
-        lastTickTime_ = tickStart;
-
         const double now = node_->now().seconds();
+        const double stateStamp = state_.stamp;
+        if (stateStamp > 1e-6) {
+            if (lastControlStamp_ > 0.0
+                && stateStamp <= lastControlStamp_ + 1e-6) {
+                return;
+            }
+            if (lastControlStamp_ > 0.0) {
+                const double period = stateStamp - lastControlStamp_;
+                if (period > 1e-4) {
+                    tickPeriodMs_ = period * 1000.0;
+                    measuredDt_ = std::clamp(period, 0.001, 0.1);
+                }
+            }
+            lastControlStamp_ = stateStamp;
+        }
+        const double measuredDt = measuredDt_;
+
         const bool targetValid = targetReceived_ && lastTarget_.valid
             && (now - lastTargetStamp_) <= targetTimeout_;
 
-        bool objectSecured = assumeGraspSuccess_;
+        bool objectSecured = false;
         if (verifier_ != nullptr && controller_ != nullptr) {
-            const EeState ee = controller_->kinematics().forwardKinematics(state_, false);
             GraspVerifierInput verifierInput;
             verifierInput.now = now;
             verifierInput.targetValid = targetValid;
-            verifierInput.targetPose = lastTarget_.pose;
-            verifierInput.eePose = poseFromXyzQuaternion(ee.position, ee.orientation);
+            verifierInput.targetPose = lastTargetWorld_.pose;
             verifierInput.gripperPosition = state_.gripper;
             verifierInput.gripperEffort = gripperEffort_;
-            objectSecured = verifier_->update(verifierInput) || assumeGraspSuccess_;
+            objectSecured = verifier_->update(verifierInput);
         }
 
         const bool payloadPhase = mission_->state() == GraspState::LIFT
@@ -479,17 +574,34 @@ private:
         safetyInput.now = now;
         safetyInput.odomStamp = lastOdomStamp_;
         safetyInput.jointStamp = lastJointStamp_;
-        safetyInput.targetStamp = lastTargetStamp_;
         safetyInput.hasState = hasOdom_ && hasJoint_;
-        safetyInput.targetValid = targetValid;
+        safetyInput.targetValid = targetReceived_ && lastTarget_.valid;
+        safetyInput.targetAge = lastTarget_.stamp > 0.0
+            ? now - lastTarget_.stamp : 1e6;
         safetyInput.solverStatus = controller_ != nullptr && controller_->initialized()
             ? controller_->solverStatus() : 0;
         safetyInput.solveTimeMs = controller_ != nullptr && controller_->initialized()
             ? controller_->solveTimeMs() : 0.0;
         safetyInput.state = state_;
-        safetyInput.battery = 1.0;
-        safetyInput.communicationOk = true;
         safetyInput.emergencyStop = emergencyStop_;
+        safetyInput.lioHealthEnabled = lioStatusEnabled_;
+        if (lioStatusEnabled_) {
+            const double statusAge = lastLioStatusReceipt_ < 0.0
+                ? 1e6 : now - lastLioStatusReceipt_;
+            const bool lioDegraded = statusAge > 0.5
+                || lioStatusDegraded_ || !lioStatusValid_;
+            if (lioDegraded) {
+                if (lioDegradedSince_ < 0.0) {
+                    lioDegradedSince_ = now;
+                }
+                safetyInput.lioDegraded = true;
+                safetyInput.lioDegradedFor = now - lioDegradedSince_;
+                safetyInput.lioReason = statusAge > 0.5
+                    ? "lio status timeout" : lioStatusReason_;
+            } else {
+                lioDegradedSince_ = -1.0;
+            }
+        }
         const SafetyOutput safety = safetyMonitor_->tick(safetyInput);
         ++ safetyTicks_;
         if (safety.action == SafetyAction::HOLD
@@ -500,7 +612,8 @@ private:
             std::fprintf(stderr,
                 "SAFETY action=%d reason=%s odomAge=%.3f jointAge=%.3f targetAge=%.3f hold=%d/%d solve=%.1fms pre=%.1fms update=%.1fms period=%.1fms calls=%d avg=%.1fms max=%.1fms\n",
                 static_cast<int>(safety.action), safety.reason.c_str(),
-                now - lastOdomStamp_, now - lastJointStamp_, now - lastTargetStamp_,
+                now - lastOdomStamp_, now - lastJointStamp_,
+                lastTarget_.stamp > 0.0 ? now - lastTarget_.stamp : 1e6,
                 safetyHoldTicks_, safetyTicks_, controller_ ? controller_->solveTimeMs() : 0.0,
                 controller_ ? controller_->preSolveMs() : 0.0,
                 controller_ ? controller_->updateMs() : 0.0,
@@ -579,16 +692,18 @@ private:
             if (output.active && targetValid
                 && controller_ != nullptr && controller_->initialized()) {
                 const auto updateStart = std::chrono::steady_clock::now();
-                controller_->setHoldTip(output.state == GraspState::CLOSE);
                 solved = controller_->update(
-                    state_, now, measuredDt, output.gripper, output.preGrasp, output.eeOffset, command);
+                    state_, now, measuredDt, output.gripper, output.preGrasp,
+                    output.eeOffset, output.state, command);
                 const double updateMs = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - updateStart).count();
                 ++ updateCalls_;
                 updateSumMs_ += updateMs;
                 updateMaxMs_ = std::max(updateMaxMs_, updateMs);
-            } else if (output.state == GraspState::DONE && controller_ != nullptr) {
-                solved = controller_->hold(state_, output.gripper, command);
+            } else if (output.state == GraspState::DONE && controller_ != nullptr
+                && doneMpcHold_) {
+                solved = controller_->hold(
+                    state_, measuredDt, output.gripper, command);
             }
             if (!solved) {
                 command = hoverCommand_();
@@ -625,13 +740,11 @@ private:
         GraspMissionInput input;
         input.now = now;
         input.targetValid = targetValid;
-        input.targetAge = targetValid ? now - lastTargetStamp_ : 1e6;
-        input.gripperClosed = state_.gripper <= missionConfig_.gripperClosedPosition;
+        input.targetAge = targetValid ? now - lastTarget_.stamp : 1e6;
         input.objectSecured = objectSecured;
         input.mpcFault = controller_ == nullptr || !controller_->initialized();
         if (targetValid && controller_ != nullptr && controller_->initialized()) {
-            const bool approachPhase = mission_->state() == GraspState::APPROACH_VISUAL
-                || mission_->state() == GraspState::APPROACH_GLOBAL;
+            const bool approachPhase = mission_->state() == GraspState::APPROACH_VISUAL;
             input.aligned = controller_->converged(state_, lastTarget_, approachPhase);
         }
         return input;
@@ -639,7 +752,7 @@ private:
 
     UamCommand hoverCommand_() {
         if (controller_ != nullptr) {
-            UamCommand command = controller_->hoverCommand(state_);
+            UamCommand command = controller_->hoverCommand(state_, measuredDt_);
             command.gripper = state_.gripper;
             return command;
         }
@@ -660,7 +773,7 @@ private:
         const EeState ee = controller_->kinematics().forwardKinematics(state_, false);
         geometry_msgs::msg::PoseStamped pose;
         pose.header.stamp = node_->now();
-        pose.header.frame_id = "world";
+        pose.header.frame_id = worldFrame_;
         pose.pose.position.x = ee.position.x();
         pose.pose.position.y = ee.position.y();
         pose.pose.position.z = ee.position.z();
@@ -674,7 +787,14 @@ private:
     void publishCommand_(const UamCommand& command, double yaw) {
         arcmsgs::msg::UamCommand message;
         message.header.stamp = node_->now();
-        message.header.frame_id = "world";
+        message.header.frame_id = worldFrame_;
+        if (latencyTrace_ && (++ latencyCommandCount_ % 10 == 0)) {
+            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::fprintf(stderr,
+                "LAT CMD_CTRL t=%.9f stamp=%.9f\n",
+                nowNs * 1e-9, rclcpp::Time(message.header.stamp).seconds());
+        }
         message.force.x = command.force.x();
         message.force.y = command.force.y();
         message.force.z = command.force.z();
@@ -688,7 +808,7 @@ private:
         message.mode = command.mode;
         uamCommandPub_->publish(message);
 
-        if (command.backend == MpcBackendKind::Underact) {
+        if (command.backend == MpcBackendKind::UnderAct) {
             arcmsgs::msg::AttitudeCommand attitude;
             attitude.header = message.header;
             attitude.orientation.w = command.orientation.w();
@@ -744,7 +864,6 @@ private:
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointSub_;
     rclcpp::Subscription<arcmsgs::msg::TargetPose>::SharedPtr targetSub_;
-    rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr tipSub_;
     GraspState lastMissionState_{GraspState::IDLE};
     double lastPreGraspDebug_{-1.0};
     double lastSafetyDebug_{-1.0};
@@ -754,7 +873,6 @@ private:
     double updateSumMs_{0.0};
     double updateMaxMs_{0.0};
     double tickPeriodMs_{0.0};
-    std::chrono::steady_clock::time_point lastTickTime_{};
     bool warmUpEnabled_{true};
     double warmUpInterval_{0.05};
     double warmUpMaxStateAge_{0.1};
@@ -774,18 +892,24 @@ private:
     std::unique_ptr<SafetyMonitor> safetyMonitor_;
     UamState state_;
     GraspTarget lastTarget_;
+    GraspTarget lastTargetWorld_;
     GraspMissionConfig missionConfig_;
     std::vector<std::string> jointNames_;
 
     double controlRate_{100.0};
     double controlDt_{0.01};
+    double measuredDt_{0.01};
+    double lastControlStamp_{-1.0};
     double targetTimeout_{0.5};
     double minTargetZ_{0.0};
-    Vec3d measuredTip_{Vec3d::Zero()};
-    double measuredTipStamp_{0.0};
-    bool hasMeasuredTip_{false};
+    double maxTargetAge_{0.15};
+    std::string baseFrame_{"base_link"};
+    std::string worldFrame_{"world"};
+    int frameMismatchCount_{0};
+    double lastFrameWarnTime_{-1.0};
     double mass_{4.3};
     double hoverThrustScale_{1.0};
+    bool doneMpcHold_{false};
     double payloadMass_{0.05};
     Vec3d payloadCom_{Vec3d::Zero()};
     bool payloadActive_{false};
@@ -795,13 +919,24 @@ private:
     bool hasHoverYaw_{false};
     double hoverYaw_{0.0};
     bool targetReceived_{false};
-    bool assumeGraspSuccess_{false};
+    bool targetWasHigh_{false};
     bool emergencyStop_{false};
     double lastOdomStamp_{0.0};
     double lastJointStamp_{0.0};
     double lastTargetStamp_{0.0};
     double lastTargetYaw_{0.0};
+    std::string lioStatusTopic_;
+    std::string lioStatusReason_;
+    rclcpp::Subscription<arcmsgs::msg::LioStatus>::SharedPtr lioStatusSub_;
+    bool lioStatusEnabled_{false};
+    bool lioStatusValid_{false};
+    bool lioStatusDegraded_{false};
+    double lastLioStatusReceipt_{-1.0};
+    double lioDegradedSince_{-1.0};
     double gripperEffort_{0.0};
+    bool latencyTrace_{std::getenv("LATENCY_TRACE") != nullptr};
+    uint64_t latencyCommandCount_{0};
+    uint64_t latencyStateCount_{0};
 };
 
 } // arc

@@ -2,7 +2,7 @@
 
 #include <base/iarc.h>
 #include <grasp/core/graspdata.h>
-#include <grasp/core/graspgeometry.h>
+#include <base/misc.h>
 #include <grasp/mpc/mpcbackend.h>
 #include <acados_solver_ocp_uam_mpc_0f50ae4d.h>
 
@@ -18,6 +18,7 @@ constexpr int NP = OCP_UAM_MPC_0F50AE4D_NP;
 constexpr int NY = OCP_UAM_MPC_0F50AE4D_NY;
 constexpr int NYE = OCP_UAM_MPC_0F50AE4D_NYN;
 constexpr int N = OCP_UAM_MPC_0F50AE4D_N;
+static_assert(N == kMpcHorizon, "acados horizon must match kMpcHorizon");
 
 inline SolverCapsule* createCapsule() {
     return ocp_uam_mpc_0f50ae4d_acados_create_capsule();
@@ -51,12 +52,10 @@ inline int solve(SolverCapsule* capsule) {
 
 struct FullyActOptions {
     double outputFilterGain{0.6};
-    double armVelocityLimit{0.5236};
-    double controlDt{0.02};
     double mass{4.4069};
     double gravity{9.81};
-    Vec4d jointMin{Vec4d(-GRASP_PI, -2.0 * GRASP_PI, -2.0 * GRASP_PI, -2.0 * GRASP_PI)};
-    Vec4d jointMax{Vec4d(GRASP_PI, 2.0 * GRASP_PI, 2.0 * GRASP_PI, 2.0 * GRASP_PI)};
+    Vec4d jointMin{Vec4d(-__pi__, -2.0 * __pi__, -2.0 * __pi__, -2.0 * __pi__)};
+    Vec4d jointMax{Vec4d(__pi__, 2.0 * __pi__, 2.0 * __pi__, 2.0 * __pi__)};
 };
 
 class FullyAct : public MpcBackend {
@@ -90,6 +89,7 @@ public:
         hasLastCommand_ = false;
         lastStatus_ = 0;
         solveTimeMs_ = 0.0;
+        initializeTiming_();
         return true;
     }
 
@@ -107,14 +107,22 @@ public:
         const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
+        MpcReferenceSequence sequence;
+        sequence.fill(reference);
+        return solve(state, sequence, basePositionReference, command);
+    }
+
+    bool solve(
+        const UamState& state,
+        const MpcReferenceSequence& sequence,
+        const Vec3d& basePositionReference,
+        UamCommand& command
+    ) override {
         if (capsule_ == nullptr) {
             return false;
         }
 
         std::array<double, uam_mpc_generated::NX> x0 = makeState_(state);
-        std::array<double, uam_mpc_generated::NP> params = makeParams_(reference, basePositionReference);
-        std::array<double, uam_mpc_generated::NY> yref = makeStageReference_(reference);
-        std::array<double, uam_mpc_generated::NYE> yrefTerminal = makeTerminalReference_(reference);
 
         ocp_nlp_constraints_model_set(
             capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, capsule_->nlp_out,
@@ -126,12 +134,20 @@ public:
             capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_out, capsule_->nlp_in,
             0, "x", x0.data());
         for (int stage = 0; stage < uam_mpc_generated::N; ++ stage) {
+            const MpcReference& stageReference = sequence[stage];
+            auto params = makeParams_(stageReference, basePositionReference);
+            auto yref = makeStageReference_(stageReference);
             uam_mpc_generated::updateParams(capsule_, stage, params.data());
             ocp_nlp_cost_model_set(
                 capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
                 stage, "yref", yref.data());
         }
-        uam_mpc_generated::updateParams(capsule_, uam_mpc_generated::N, params.data());
+        const MpcReference& terminalReference =
+            sequence[uam_mpc_generated::N];
+        auto terminalParams = makeParams_(terminalReference, basePositionReference);
+        auto yrefTerminal = makeTerminalReference_(terminalReference);
+        uam_mpc_generated::updateParams(
+            capsule_, uam_mpc_generated::N, terminalParams.data());
         ocp_nlp_cost_model_set(
             capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
             uam_mpc_generated::N, "yref", yrefTerminal.data());
@@ -163,9 +179,6 @@ public:
 
         Vec4d armCommand = uCommand.segment<4>(6);
         armCommand = armCommand.cwiseMax(options_.jointMin).cwiseMin(options_.jointMax);
-        armCommand = state.jointPosition + (armCommand - state.jointPosition).cwiseMax(
-            Vec4d::Constant(-options_.armVelocityLimit * options_.controlDt)).cwiseMin(
-            Vec4d::Constant(options_.armVelocityLimit * options_.controlDt));
 
         uPrev_ = VecXd(10);
         uPrev_.head<6>() = uCommand.head<6>();
@@ -175,9 +188,16 @@ public:
         command.force = uCommand.head<3>();
         command.torque = uCommand.segment<3>(3);
         command.joint = armCommand;
-        command.gripper = reference.gripper;
         command.mode = 0;
         return true;
+    }
+
+    void setAppliedCommand(const UamCommand& command) override {
+        uPrev_ = VecXd(10);
+        uPrev_.head<3>() = command.force;
+        uPrev_.segment<3>(3) = command.torque;
+        uPrev_.tail<4>() = command.joint;
+        hasLastCommand_ = true;
     }
 
     void reset() override {
@@ -207,10 +227,27 @@ public:
         return MpcBackendKind::FullyAct;
     }
 
+    const std::array<double, kMpcHorizon + 1>& nodeTimes() const override {
+        return nodeTimes_;
+    }
+
 private:
+    void initializeTiming_() {
+        for (int stage = 0; stage < uam_mpc_generated::N; ++ stage) {
+            double ts = 0.0;
+            ocp_nlp_in_get(
+                capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
+                stage, "Ts", &ts);
+            if (!(ts > 0.0)) {
+                ts = 0.64 / uam_mpc_generated::N;
+            }
+            nodeTimes_[stage + 1] = nodeTimes_[stage] + ts;
+        }
+    }
+
     std::array<double, uam_mpc_generated::NX> makeState_(const UamState& state) const {
         std::array<double, uam_mpc_generated::NX> x;
-        const Vec3d rpy = rpyFromQuaternion(state.orientation);
+        const Vec3d rpy = misc::rpyFromQuaternion(state.orientation);
         for (int i = 0; i < 3; ++ i) {
             x[i] = state.position[i];
             x[3 + i] = state.velocity[i];
@@ -255,6 +292,9 @@ private:
         const MpcReference& reference
     ) const {
         std::array<double, uam_mpc_generated::NY> yref{};
+        for (int i = 0; i < 3; ++ i) {
+            yref[6 + i] = reference.baseVelocity[i];
+        }
         yref[11] = reference.baseYaw;
         for (int i = 0; i < 4; ++ i) {
             yref[15 + i] = reference.joint[i];
@@ -268,6 +308,9 @@ private:
         const MpcReference& reference
     ) const {
         std::array<double, uam_mpc_generated::NYE> yref{};
+        for (int i = 0; i < 3; ++ i) {
+            yref[6 + i] = reference.baseVelocity[i];
+        }
         yref[11] = reference.baseYaw;
         for (int i = 0; i < 4; ++ i) {
             yref[15 + i] = reference.joint[i];
@@ -278,6 +321,7 @@ private:
     FullyActOptions options_;
     uam_mpc_generated::SolverCapsule* capsule_{nullptr};
     VecXd uPrev_{VecXd::Zero(10)};
+    std::array<double, kMpcHorizon + 1> nodeTimes_{};
     bool hasLastCommand_{false};
     int lastStatus_{0};
     double solveTimeMs_{0.0};

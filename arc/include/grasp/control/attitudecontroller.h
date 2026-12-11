@@ -2,7 +2,6 @@
 
 #include <base/iarc.h>
 #include <grasp/core/graspdata.h>
-#include <grasp/core/graspgeometry.h>
 
 namespace arc {
 
@@ -14,7 +13,6 @@ struct AttitudeControllerParams {
 };
 
 struct AttitudeSetpoint {
-    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
     Eigen::Quaterniond orientation{1.0, 0.0, 0.0, 0.0};
     double thrust{0.0};
     bool valid{false};
@@ -37,7 +35,7 @@ public:
         }
 
         Vec3d b3 = forceWorld.normalized();
-        const double tilt = std::acos(clampValue(b3.z(), -1.0, 1.0));
+        const double tilt = std::acos(misc::clampValue(b3.z(), -1.0, 1.0));
         if (tilt > params_.maxTilt) {
             Vec3d horizontal(b3.x(), b3.y(), 0.0);
             if (horizontal.norm() < 1e-6) {
@@ -65,7 +63,7 @@ public:
 
         setpoint.orientation = Eigen::Quaterniond(rotation);
         setpoint.orientation.normalize();
-        setpoint.thrust = clampValue(
+        setpoint.thrust = misc::clampValue(
             forceWorld.dot(b3), params_.minThrust, params_.maxThrust);
         setpoint.valid = true;
         return setpoint;

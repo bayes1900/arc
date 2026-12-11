@@ -64,11 +64,11 @@ TEST(GraspMissionTest, LostTargetRetries) {
     EXPECT_EQ(mission.attempts(), 1);
 }
 
-TEST(GraspMissionTest, CollisionAbortsFatally) {
+TEST(GraspMissionTest, MpcFaultAbortsFatally) {
     arc::GraspMission mission;
     mission.start(1, 0.0);
     arc::GraspMissionInput input = validInput(0.1);
-    input.collision = true;
+    input.mpcFault = true;
     const arc::GraspMissionOutput output = mission.tick(input);
     EXPECT_EQ(output.state, arc::GraspState::ABORT);
     EXPECT_EQ(output.result, arc::GraspResult::FATAL);

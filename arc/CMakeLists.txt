@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(arc)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+    Debug Release RelWithDebInfo MinSizeRel)
+endif()
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra)
 endif()
@@ -402,9 +408,14 @@ if(BUILD_TESTING)
     target_link_libraries(test_targettracker arc_grasp)
   endif()
 
-  ament_add_gtest(test_pbvs test/test_pbvs.cc)
-  if(TARGET test_pbvs)
-    target_link_libraries(test_pbvs arc_grasp)
+  ament_add_gtest(test_referencebuilder test/test_referencebuilder.cc)
+  if(TARGET test_referencebuilder)
+    target_link_libraries(test_referencebuilder arc_grasp)
+  endif()
+
+  ament_add_gtest(test_tasktrajectory test/test_tasktrajectory.cc)
+  if(TARGET test_tasktrajectory)
+    target_link_libraries(test_tasktrajectory arc_grasp)
   endif()
 
   ament_add_gtest(test_attitudecontroller test/test_attitudecontroller.cc)

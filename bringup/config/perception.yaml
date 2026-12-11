@@ -3,10 +3,11 @@ target_pose_bridge:
     tracking_topic: /tracking/output
     estimation_topic: /pose_estimation/output
     output_topic: perception/object_pose
-    world_frame: world
+    target_frame: base_link
     publish_rate: 30.0
     max_age: 0.3
     max_receipt_age: 0.3
     target_id: 7
     class_id: target
     velocity_gain: 0.4
+    detection_delay: 0.0

@@ -4,7 +4,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from uam_udp_protocol import UdpCommandReceiver, UdpStateSender
+from uam_udp_protocol import (
+    SENSOR_PORT,
+    UdpCommandReceiver,
+    UdpSensorSender,
+    UdpStateSender,
+)
 
 
 class IsaacUamSide:
@@ -39,9 +44,11 @@ class IsaacUamSide:
             )
     """
 
-    def __init__(self, rosHost="127.0.0.1", statePort=46000, commandPort=46001):
+    def __init__(self, rosHost="127.0.0.1", statePort=46000, commandPort=46001,
+                 sensorPort=SENSOR_PORT):
         self.commandReceiver = UdpCommandReceiver(host="0.0.0.0", port=commandPort)
         self.stateSender = UdpStateSender(host=rosHost, port=statePort)
+        self.sensorSender = UdpSensorSender(host=rosHost, port=sensorPort)
 
     def sendState(
         self,
@@ -54,7 +61,7 @@ class IsaacUamSide:
         jointVelocity,
         gripper,
         objectPose=None,
-        tipPosition=None,
+        seq=0,
     ):
         self.stateSender.send(
             stamp,
@@ -66,15 +73,22 @@ class IsaacUamSide:
             jointVelocity,
             gripper,
             objectPose,
-            tipPosition,
+            seq,
         )
 
     def pollCommand(self):
         return self.commandReceiver.receive()
 
+    def sendLidar(self, stamp, points, seq=0):
+        self.sensorSender.sendLidar(stamp, points, seq)
+
+    def sendImu(self, stamp, accel, gyro, seq=0):
+        self.sensorSender.sendImu(stamp, accel, gyro, seq)
+
     def close(self):
         self.commandReceiver.close()
         self.stateSender.close()
+        self.sensorSender.close()
 
 
 if __name__ == "__main__":

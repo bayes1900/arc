@@ -1,0 +1,23 @@
+# Temporary gripper description.
+#
+# The current plant drives both fingers with an implicit position actuator and
+# effort_limit_sim=1000. There is no real force sensor yet. Phase 4 will replace
+# these placeholders with the actual unit, range and threshold.
+
+gripper:
+  joints: [arm_lfinger_joint, arm_rfinger_joint]
+  command_open: 1.0
+  command_closed: 0.10
+  closed_position: 0.048
+
+  effort:
+    unit: sim_joint_effort
+    filter_cutoff_hz: 10.0
+    require_effort: false
+    min_grasp: null
+    max_grasp: null
+    sim_effort_limit: 1000.0
+
+  topics:
+    joint_states: /joint_states
+    state: /grasp/gripper_state

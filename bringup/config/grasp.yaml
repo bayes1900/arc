@@ -10,6 +10,8 @@ grasp_node:
     hover_position_gain: 1.0
     hover_velocity_gain: 2.0
     hover_max_acceleration: 2.0
+    hover_attitude_gain: 10.0
+    hover_rate_gain: 3.0
     torque_bias_x: 0.0
     torque_bias_y: -0.7
     torque_bias_z: 0.0
@@ -27,33 +29,24 @@ grasp_node:
     grasp_offset_y: 0.0
     grasp_offset_z: 0.0
     grasp_roll: 0.0
-    grasp_pitch: 0.0
+    __pi__tch: 0.0
     grasp_yaw: 1.5707963267948966
-    base_offset_x: 0.0
-    base_offset_y: 0.0
-    base_offset_z: 0.0
-    hover_home_enabled: true
-    hover_home_x: 0.50
-    hover_home_y: 0.0
-    hover_home_z: 1.12
-    base_position_gain: 0.8
-    base_position_limit: 0.12
-    base_position_slew: 0.2
     joint_speed_scale: 1.0
-    tip_feedback_gain: 0.3
-    tip_feedback_limit: 0.03
-    tip_feedback_slew: 0.01
-    tip_feedback_integral_gain: 0.1
+    base_station_slew: 0.2
+    reference_linear_speed: 0.25
+    reference_angular_speed: 0.5
+    lock_target_yaw: false
     min_base_height: 0.3
     align_position_tolerance: 0.012
     align_rotation_tolerance: 0.15
+    align_vertical_tolerance: 0.02
     approach_position_tolerance: 0.06
     approach_rotation_tolerance: 0.2
+    approach_vertical_tolerance: 1.0
     max_tilt: 0.5
     attitude_max_tilt: 0.45
     max_thrust: 92.0
     max_torque: 10.0
-    arm_velocity_limit: 0.5236
     target_stable_duration: 0.3
     target_lost_timeout: 0.5
     approach_timeout: 15.0
@@ -62,15 +55,15 @@ grasp_node:
     close_timeout: 5.0
     lift_duration: 4.0
     lift_height: 0.10
-    verify_timeout: 1.5
+    verify_timeout: 2.0
     place_duration: 2.0
     retreat_duration: 1.0
     max_retries: 3
     gripper_open: 1.0
     gripper_closed: 0.10
     gripper_closed_position: 0.048
-    verify_stable_duration: 0.15
-    verify_min_object_rise: 0.02
+    verify_stable_duration: 0.5
+    verify_min_object_rise: 0.08
     odom_timeout: 0.1
     joint_timeout: 0.1
     max_solve_time_ms: 50.0
@@ -84,7 +77,6 @@ grasp_node:
     warmup_enabled: true
     warmup_interval: 0.05
     warmup_max_state_age: 0.1
-    min_clearance: 0.15
     joint_names:
       - arm_link1_yaw_joint
       - arm_link2_pitch_joint

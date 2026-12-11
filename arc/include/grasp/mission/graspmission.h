@@ -29,10 +29,7 @@ struct GraspMissionInput {
     bool targetValid{false};
     double targetAge{0.0};
     bool aligned{false};
-    bool gripperClosed{false};
     bool objectSecured{false};
-    bool placed{false};
-    bool collision{false};
     bool mpcFault{false};
 };
 
@@ -57,6 +54,7 @@ public:
         targetId_ = targetId;
         attempts_ = 0;
         result_ = GraspResult::NONE;
+        graspVerified_ = false;
         detail_.clear();
         transition_(GraspState::SEARCH, now);
     }
@@ -82,14 +80,13 @@ public:
         targetId_ = -1;
         attempts_ = 0;
         result_ = GraspResult::NONE;
+        graspVerified_ = false;
         detail_.clear();
         transition_(GraspState::IDLE, now);
     }
 
     GraspMissionOutput tick(const GraspMissionInput& input) {
-        if (input.collision) {
-            abort(input.now, GraspResult::FATAL, "collision");
-        } else if (input.mpcFault) {
+        if (input.mpcFault) {
             abort(input.now, GraspResult::FATAL, "mpc fault");
         }
 
@@ -119,7 +116,6 @@ public:
                 }
                 break;
 
-            case GraspState::APPROACH_GLOBAL:
             case GraspState::APPROACH_VISUAL:
                 if (!input.targetValid) {
                     if (input.targetAge > config_.targetLostTimeout) {
@@ -167,6 +163,7 @@ public:
 
             case GraspState::VERIFY:
                 if (input.objectSecured) {
+                    graspVerified_ = true;
                     transition_(GraspState::PLACE, input.now);
                 } else if (elapsed >= config_.verifyTimeout) {
                     retry(input.now);
@@ -174,13 +171,17 @@ public:
                 break;
 
             case GraspState::PLACE:
-                if (input.placed || elapsed >= config_.placeDuration) {
+                if (elapsed >= config_.placeDuration) {
                     transition_(GraspState::RETREAT, input.now);
                 }
                 break;
 
             case GraspState::RETREAT:
                 if (elapsed >= config_.retreatDuration) {
+                    if (!graspVerified_) {
+                        abort(input.now, GraspResult::RETRYABLE, "grasp not verified");
+                        break;
+                    }
                     result_ = GraspResult::SUCCESS;
                     transition_(GraspState::DONE, input.now);
                 }
@@ -196,17 +197,21 @@ public:
         output.preGrasp = config_.preGrasp && (
             state_ == GraspState::SEARCH
             || state_ == GraspState::TRACK
-            || state_ == GraspState::APPROACH_GLOBAL
             || state_ == GraspState::APPROACH_VISUAL);
         if (state_ == GraspState::CLOSE
             || state_ == GraspState::LIFT
-            || state_ == GraspState::VERIFY) {
+            || state_ == GraspState::VERIFY
+            || state_ == GraspState::PLACE) {
             output.gripper = config_.gripperClosed;
         } else {
             output.gripper = config_.gripperOpen;
         }
         if (state_ == GraspState::LIFT || state_ == GraspState::VERIFY) {
             output.eeOffset.z() = config_.liftHeight;
+        } else if (state_ == GraspState::PLACE) {
+            const double fraction = std::clamp(
+                elapsed / std::max(config_.placeDuration, 1e-3), 0.0, 1.0);
+            output.eeOffset.z() = config_.liftHeight * (1.0 - fraction);
         }
         return output;
     }
@@ -230,7 +235,6 @@ public:
 private:
     static bool activeState_(GraspState state) {
         return state == GraspState::TRACK
-            || state == GraspState::APPROACH_GLOBAL
             || state == GraspState::APPROACH_VISUAL
             || state == GraspState::ALIGN
             || state == GraspState::CLOSE
@@ -251,6 +255,7 @@ private:
     GraspResult result_{GraspResult::NONE};
     int targetId_{-1};
     int attempts_{0};
+    bool graspVerified_{false};
     double stateStart_{0.0};
     double alignedSince_{-1.0};
     double targetValidSince_{0.0};

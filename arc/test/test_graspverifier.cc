@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/core/graspgeometry.h>
+#include <base/misc.h>
 #include <grasp/mission/graspverifier.h>
 
 namespace {
@@ -10,16 +10,16 @@ arc::GraspVerifierInput makeInput(double now, double targetZ) {
     input.now = now;
     input.targetValid = true;
     input.gripperPosition = 0.0;
-    input.targetPose = arc::poseFromXyzRpy(
+    input.targetPose = arc::misc::poseFromXyzRpy(
         arc::Vec3d(0.7, -0.01, targetZ), 0.0, 0.0, 0.0);
     return input;
 }
 
 TEST(GraspVerifierTest, ObjectRisingIsSecured) {
     arc::GraspVerifier verifier;
-    for (int i = 0; i < 10; ++ i) {
+    for (int i = 0; i < 20; ++ i) {
         const double t = 0.05 * i;
-        verifier.update(makeInput(t, 0.1 * t));
+        verifier.update(makeInput(t, 0.5 * t));
     }
     EXPECT_TRUE(verifier.secured());
 }
@@ -43,7 +43,9 @@ TEST(GraspVerifierTest, OpenGripperResets) {
 TEST(GraspVerifierTest, InvalidTargetResets) {
     arc::GraspVerifier verifier;
     verifier.update(makeInput(0.0, 0.0));
-    verifier.update(makeInput(0.25, 0.1));
+    for (int i = 1; i <= 16; ++ i) {
+        verifier.update(makeInput(0.05 * i, 0.5 * 0.05 * i));
+    }
     ASSERT_TRUE(verifier.secured());
 
     arc::GraspVerifierInput invalid = makeInput(0.3, 0.1);

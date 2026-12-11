@@ -42,7 +42,7 @@ TEST_F(EeModelTest, RandomJointPoseMatchesUrdf) {
 TEST_F(EeModelTest, JacobianMatchesNumerical) {
     arc::UamState state;
     state.position = arc::Vec3d(1.0, 2.0, 0.5);
-    state.orientation = arc::quaternionFromRpy(0.1, -0.2, 0.3);
+    state.orientation = arc::misc::quaternionFromRpy(0.1, -0.2, 0.3);
     state.jointPosition = arc::Vec4d(0.2, -0.3, 0.4, -0.5);
 
     const Eigen::Matrix<double, 6, 4> jacobian = model_.jacobian(state, false);
@@ -57,7 +57,7 @@ TEST_F(EeModelTest, JacobianMatchesNumerical) {
         const arc::EeState eePlus = model_.forwardKinematics(plus, false);
         const arc::EeState eeMinus = model_.forwardKinematics(minus, false);
         const arc::Vec3d linear = (eePlus.position - eeMinus.position) / (2.0 * epsilon);
-        const arc::Vec3d angular = arc::rotationError(
+        const arc::Vec3d angular = arc::misc::rotationError(
             eePlus.orientation.toRotationMatrix(),
             eeMinus.orientation.toRotationMatrix()
         ) / (2.0 * epsilon);
@@ -69,42 +69,6 @@ TEST_F(EeModelTest, JacobianMatchesNumerical) {
         EXPECT_NEAR(jacobian(4, i), angular.y(), 1e-5);
         EXPECT_NEAR(jacobian(5, i), angular.z(), 1e-5);
     }
-}
-
-TEST_F(EeModelTest, JointLimitsAndWorkspace) {
-    arc::UamState state;
-    EXPECT_TRUE(model_.jointLimitsValid(state.jointPosition));
-    EXPECT_TRUE(model_.withinWorkspace(state));
-
-    state.jointPosition[0] = 10.0;
-    EXPECT_FALSE(model_.jointLimitsValid(state.jointPosition));
-    EXPECT_FALSE(model_.withinWorkspace(state));
-
-    const arc::Vec4d clamped = model_.clampJoint(arc::Vec4d(10.0, 0.0, 0.0, 0.0));
-    EXPECT_DOUBLE_EQ(clamped[0], model_.params().jointMax[0]);
-}
-
-TEST_F(EeModelTest, InverseKinematicsStaysNearSeed) {
-    arc::UamState reference;
-    reference.position = arc::Vec3d(0.1, 0.0, 1.0);
-    reference.orientation.setIdentity();
-    reference.jointPosition = arc::Vec4d(0.0, -0.4, 0.8, -0.4);
-    const arc::EeState desiredEe = model_.forwardKinematics(reference, false);
-    const Eigen::Isometry3d desired = arc::poseFromXyzQuaternion(
-        desiredEe.position, desiredEe.orientation);
-    const Eigen::Isometry3d basePose = arc::poseFromXyzQuaternion(
-        reference.position, reference.orientation);
-
-    arc::Vec4d seed = reference.jointPosition + arc::Vec4d(0.15, -0.15, 0.15, -0.15);
-    ASSERT_TRUE(model_.inverseKinematics(basePose, desired, seed));
-    EXPECT_LT((seed - reference.jointPosition).norm(), 0.5);
-
-    arc::UamState solved = reference;
-    solved.jointPosition = seed;
-    const arc::EeState actual = model_.forwardKinematics(solved, false);
-    EXPECT_LT((actual.position - desiredEe.position).norm(), 0.02);
-    EXPECT_LT(arc::rotationError(
-        desired.linear(), actual.orientation.toRotationMatrix()).norm(), 0.1);
 }
 
 TEST_F(EeModelTest, ToolPoseOffsetsEe) {

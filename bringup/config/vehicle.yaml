@@ -1,0 +1,59 @@
+# Temporary vehicle description for the PX4 co-simulation.
+#
+# Frame: FRD (x forward, y right, z down), the same convention as PX4
+# CA_ROTORn_* parameters and px4_transform.Px4Allocation.
+#
+# Rotor positions were measured from
+# playground/ambench/.../assets/robots/quad_scorpion.usd
+# (prop_mount_* under base_link, converted FLU -> FRD).
+#
+# The mass and CoM offset are measured from the Isaac asset at arm home.
+# The inertia is the base_link diagonal inertia from the USD asset
+# (0.05566, 0.06526, 0.11768 kg m^2). The arm adds a small,
+# configuration-dependent contribution that is currently neglected.
+# The thrust coefficients (ct/km) still need identification before
+# trusting torque tracking on hardware.
+# PX4 airframe 4001 uses unit arm lengths; Phase 1 will generate a custom
+# airframe from this file.
+
+vehicle:
+  name: quad_scorpion_temporary
+  frame: FRD
+  mass: 4.4069
+  inertia: [0.0557, 0.0653, 0.1177]
+  # System CoM position in base_link, measured at arm home in Isaac Lab.
+  # PX4 CA_ROTORn_* positions are relative to the CoG, so the generator
+  # subtracts this offset. Update it if the arm home pose or payload changes.
+  # FRD frame: measured FLU [-0.0144, 0.0, -0.0438].
+  com_offset_base: [-0.0144, 0.0, 0.0438]
+
+  thrust_max_total: 92.0
+  rotors:
+    - name: front_right
+      position: [0.2121, -0.2121, -0.0235]
+      axis: [0.0, 0.0, -1.0]
+      ct: 23.0
+      km: 0.05
+      max_thrust: 23.0
+    - name: rear_left
+      position: [-0.2121, 0.2121, -0.0235]
+      axis: [0.0, 0.0, -1.0]
+      ct: 23.0
+      km: 0.05
+      max_thrust: 23.0
+    - name: rear_right
+      position: [0.2121, 0.2121, -0.0235]
+      axis: [0.0, 0.0, -1.0]
+      ct: 23.0
+      km: -0.05
+      max_thrust: 23.0
+    - name: front_left
+      position: [-0.2121, -0.2121, -0.0235]
+      axis: [0.0, 0.0, -1.0]
+      ct: 23.0
+      km: -0.05
+      max_thrust: 23.0
+
+  px4:
+    airframe: 4001_quad_x
+    offboard_mode: thrust_and_torque

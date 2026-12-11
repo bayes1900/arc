@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(arc_sim)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+    Debug Release RelWithDebInfo MinSizeRel)
+endif()
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
@@ -8,6 +14,14 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT Python3_EXECUTABLE AND EXISTS "/usr/bin/python3")
+  set(Python3_EXECUTABLE "/usr/bin/python3")
+endif()
+
+# Sophus pulls in fmt for logging; keep it on stdio so its fmt headers do not
+# clash with the system fmt version used by ROS and the prebuilt arc library.
+add_compile_definitions(SOPHUS_USE_BASIC_LOGGING)
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -140,6 +154,7 @@ ament_target_dependencies(lio_node
   geometry_msgs
   tf2_ros
   pcl_conversions
+  arcmsgs
 )
 
 add_executable(lidar_render_node
@@ -257,12 +272,18 @@ install(TARGETS map_pub odom_pub pcl_render_node exploration_node dronevisual_pu
 install(PROGRAMS
   scripts/bridge/isaac_uam_bridge.py
   scripts/bridge/isaac_ros_target_bridge.py
+  scripts/bridge/px4_alloc_bridge.py
   scripts/tools/grasp_probe.py
+  scripts/tools/run_regression.py
+  scripts/tools/record_bag.sh
+  scripts/tools/generate_px4_airframe.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(PROGRAMS
   scripts/common/cleanup_stale_experiment.py
+  scripts/common/px4_transform.py
+  scripts/common/vehicle.py
   DESTINATION lib/${PROJECT_NAME}/common
 )
 
@@ -272,8 +293,24 @@ install(FILES
 )
 
 install(PROGRAMS
+  scripts/common/px4_sensors/barometer.py
+  scripts/common/px4_sensors/geo_mag_utils.py
+  scripts/common/px4_sensors/gps.py
+  scripts/common/px4_sensors/imu.py
+  scripts/common/px4_sensors/magnetometer.py
+  scripts/common/px4_sensors/sensor.py
+  DESTINATION lib/${PROJECT_NAME}/common/px4_sensors
+)
+
+install(FILES
+  scripts/common/px4_sensors/__init__.py
+  DESTINATION lib/${PROJECT_NAME}/common/px4_sensors
+)
+
+install(PROGRAMS
   scripts/udp/uam_udp_protocol.py
   scripts/udp/isaac_uam_side.py
+  scripts/udp/px4_udp_transport.py
   DESTINATION lib/${PROJECT_NAME}/udp
 )
 
@@ -285,11 +322,14 @@ install(FILES
 install(PROGRAMS
   scripts/plant/run_ambench_bridge.py
   scripts/plant/run_ua_quad_plant.py
+  scripts/plant/px4_hil_bridge.py
   DESTINATION share/${PROJECT_NAME}/scripts/plant
 )
 
 install(PROGRAMS
   scripts/common/cleanup_stale_experiment.py
+  scripts/common/px4_transform.py
+  scripts/common/vehicle.py
   DESTINATION share/${PROJECT_NAME}/scripts/common
 )
 
@@ -299,8 +339,24 @@ install(FILES
 )
 
 install(PROGRAMS
+  scripts/common/px4_sensors/barometer.py
+  scripts/common/px4_sensors/geo_mag_utils.py
+  scripts/common/px4_sensors/gps.py
+  scripts/common/px4_sensors/imu.py
+  scripts/common/px4_sensors/magnetometer.py
+  scripts/common/px4_sensors/sensor.py
+  DESTINATION share/${PROJECT_NAME}/scripts/common/px4_sensors
+)
+
+install(FILES
+  scripts/common/px4_sensors/__init__.py
+  DESTINATION share/${PROJECT_NAME}/scripts/common/px4_sensors
+)
+
+install(PROGRAMS
   scripts/udp/uam_udp_protocol.py
   scripts/udp/isaac_uam_side.py
+  scripts/udp/px4_udp_transport.py
   DESTINATION share/${PROJECT_NAME}/scripts/udp
 )
 

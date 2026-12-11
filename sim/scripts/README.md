@@ -159,4 +159,42 @@ target comes from this perception path:
 ros2 run arc_sim grasp_probe.py --ros-args -p publish_target:=false
 ```
 
+## Batch regression
+
+`run_regression.py` runs independent closed-loop trials and writes per-trial
+JSON plus a summary:
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+/usr/bin/python3 sim/scripts/tools/run_regression.py --trials 10
+```
+
+Use `/usr/bin/python3` explicitly when an Anaconda base environment shadows
+`python3`; `rclpy` is installed for the system Python 3.10.
+
+Each trial starts a fresh `isaac_grasp.launch.py`, a fresh plant, waits for
+the base to settle, sends one `COMMAND_START`, and stops when the mission
+reaches `DONE` or `ABORT`. Output goes to `sim/regression/<timestamp>/`
+(`summary.json`, `summary.csv`, `summary.md`, and per-trial logs).
+
+Useful options:
+
+- `--config`: parameter file, default `bringup/config/grasp_baseline.yaml`
+- `--run-seconds`: timeout after START, default 75 s
+- `--startup-timeout`: timeout while waiting for the plant, default 240 s
+- `--seed`: base seed, trial `i` uses `seed + i`
+
+## Bag recording
+
+`record_bag.sh` records odometry, joints, grasp state/commands, targets and TF:
+
+```bash
+sim/scripts/tools/record_bag.sh
+sim/scripts/tools/record_bag.sh /tmp/my_bag
+sim/scripts/tools/record_bag.sh /tmp/my_bag /odom_world /grasp/state
+```
+
+Stop with `Ctrl-C`; rosbag2 closes the bag cleanly.
+
 

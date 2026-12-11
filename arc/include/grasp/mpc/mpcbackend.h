@@ -18,6 +18,15 @@ public:
         UamCommand& command
     ) = 0;
 
+    virtual bool solve(
+        const UamState& state,
+        const MpcReferenceSequence& sequence,
+        const Vec3d& basePositionReference,
+        UamCommand& command
+    ) = 0;
+
+    virtual const std::array<double, kMpcHorizon + 1>& nodeTimes() const = 0;
+
     virtual void reset() = 0;
 
     virtual int lastStatus() const = 0;
@@ -41,6 +50,8 @@ public:
     virtual void setMeasuredDt(double dt) {
         (void)dt;
     }
+
+    virtual void setAppliedCommand(const UamCommand& command) = 0;
 
     virtual bool warmUp(
         const UamState& state,

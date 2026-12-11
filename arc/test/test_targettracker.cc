@@ -11,8 +11,7 @@ arc::GraspTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw
     target.stamp = stamp;
     target.targetId = 7;
     target.pose.translation() = position;
-    target.pose.linear() = arc::rotationFromRpy(0.0, 0.0, yaw);
-    target.confidence = 0.9;
+    target.pose.linear() = arc::misc::rotationFromRpy(0.0, 0.0, yaw);
     target.age = 0.01;
     target.valid = true;
     return target;
@@ -70,6 +69,31 @@ TEST(TargetTrackerTest, PredictsConstantVelocity) {
     EXPECT_GT(predicted.pose.translation().x(), tracker.target().pose.translation().x());
     EXPECT_NEAR(predicted.pose.translation().y(), 0.0, 1e-6);
     EXPECT_NEAR(predicted.pose.translation().z(), 0.5, 1e-6);
+}
+
+TEST(TargetTrackerTest, IgnoresDuplicateStamp) {
+    arc::TargetTracker tracker;
+    const arc::GraspTarget target = makeTarget(0.0, arc::Vec3d(1.0, 0.2, 0.5));
+    ASSERT_TRUE(tracker.update(target, 0.01));
+    const arc::GraspTarget before = tracker.target();
+
+    EXPECT_FALSE(tracker.update(target, 0.02));
+    EXPECT_DOUBLE_EQ(tracker.target().stamp, before.stamp);
+    EXPECT_LT((tracker.target().pose.translation() - before.pose.translation()).norm(), 1e-12);
+}
+
+TEST(TargetTrackerTest, ResetsVelocityAfterLongGap) {
+    arc::TargetTracker tracker;
+    for (int i = 0; i < 20; ++ i) {
+        tracker.update(makeTarget(0.05 * i, arc::Vec3d(0.05 * i, 0.0, 0.5)), 0.05 * i + 0.01);
+    }
+    ASSERT_GT(tracker.target().linearVelocity.norm(), 0.1);
+
+    const arc::GraspTarget target = makeTarget(2.0, arc::Vec3d(2.0, 0.0, 0.5));
+    EXPECT_TRUE(tracker.update(target, 2.01));
+    EXPECT_NEAR(tracker.target().pose.translation().x(), 2.0, 1e-9);
+    EXPECT_NEAR(tracker.target().linearVelocity.norm(), 0.0, 1e-9);
+    EXPECT_NEAR(tracker.target().angularVelocity.norm(), 0.0, 1e-9);
 }
 
 TEST(TargetTrackerTest, FiltersOrientation) {

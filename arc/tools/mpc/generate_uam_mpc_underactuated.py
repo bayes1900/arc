@@ -118,10 +118,11 @@ def armForwardKinematics(basePosition, baseQuat, joint):
 
 def buildOcp():
     mass = 4.4069
-    inertia = np.array([0.0557, 0.0653, 0.1177])
+    inertia = np.array([0.07511, 0.09237, 0.12653])  # system inertia from Isaac Lab
     maxThrust = 92.0
-    maxTorque = 10.0
+    maxTorque = 2.5
     maxTilt = 0.45
+    comOffset = np.array([-0.0144, 0.0, -0.0438])  # system CoM in base_link (FLU)
 
     model = AcadosModel()
     x = ca.MX.sym("x", 17)
@@ -160,7 +161,9 @@ def buildOcp():
         angularVelocity[0] * inertia[1] * angularVelocity[1]
         - angularVelocity[1] * inertia[0] * angularVelocity[0],
     )
-    omegaDot = (torque + tauExt - inertiaTorque) / ca.DM(inertia)
+    gravityBody = rotation.T @ ca.DM([0.0, 0.0, -9.81])
+    tauGravity = ca.cross(ca.DM(comOffset), mass * gravityBody)
+    omegaDot = (torque + tauExt + tauGravity - inertiaTorque) / ca.DM(inertia)
 
     xDot = ca.vertcat(
         velocity,
@@ -239,16 +242,16 @@ def buildOcp():
     ocp.cost.cost_type = "NONLINEAR_LS"
     ocp.cost.cost_type_e = "NONLINEAR_LS"
 
-    qPosition = np.full(3, 120.0)
+    qPosition = np.full(3, 300.0)
     qRotation = np.full(3, 60.0)
     qVelocity = np.full(3, 10.0)
     qYaw = np.full(1, 20.0)
     qAngularVelocity = np.full(3, 5.0)
-    qJoint = np.full(4, 1.0)
-    qBasePosition = np.full(3, 30.0)
-    qBaseTilt = np.full(2, 10.0)
-    rControl = np.array([0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0])
-    rDelta = np.array([2.0, 2.0, 2.0, 2.0, 5.0, 5.0, 5.0, 5.0])
+    qJoint = np.full(4, 10.0)
+    qBasePosition = np.full(3, 500.0)
+    qBaseTilt = np.full(2, 2.0)
+    rControl = np.array([0.1, 0.1, 0.1, 0.1, 0.0, 0.0, 0.0, 0.0])
+    rDelta = np.array([0.5, 0.5, 0.5, 0.5, 2.0, 2.0, 2.0, 2.0])
     qTerminalArm = np.full(4, 1.0)
 
     W = np.diag(np.concatenate([
@@ -343,8 +346,8 @@ def updateWrapperHash(outputDirectory):
     if not oldMatch or oldMatch.group(1) == newHash:
         return
     oldHash = oldMatch.group(1)
-    text = text.replace(oldHash.upper(), newHash.upper()).replace(
-        oldHash, newHash)
+    text = text.replace(oldHash, newHash).replace(
+        oldHash.upper(), newHash.upper())
     with open(wrapperPath, "w") as handle:
         handle.write(text)
 

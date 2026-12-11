@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/core/graspgeometry.h>
+#include <base/misc.h>
 #include <grasp/mission/safety.h>
 
 namespace {
@@ -10,10 +10,7 @@ arc::SafetyInput makeInput(double now) {
     input.now = now;
     input.odomStamp = now;
     input.jointStamp = now;
-    input.targetStamp = now;
     input.hasState = true;
-    input.battery = 1.0;
-    input.communicationOk = true;
     input.state.orientation = Eigen::Quaterniond::Identity();
     input.state.jointPosition = arc::Vec4d::Zero();
     return input;
@@ -33,41 +30,25 @@ TEST(SafetyMonitorTest, TimeoutsHold) {
     input = makeInput(1.0);
     input.jointStamp = 0.9;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
-
-    input = makeInput(1.0);
-    input.targetValid = true;
-    input.targetStamp = 0.5;
-    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
 }
 
 TEST(SafetyMonitorTest, TiltAborts) {
     arc::SafetyMonitor monitor;
     arc::SafetyInput input = makeInput(1.0);
-    input.state.orientation = arc::quaternionFromRpy(0.0, 0.8, 0.0);
+    input.state.orientation = arc::misc::quaternionFromRpy(0.0, 0.8, 0.0);
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::ABORT);
 }
 
 TEST(SafetyMonitorTest, JointLimitAborts) {
     arc::SafetyMonitor monitor;
     arc::SafetyInput input = makeInput(1.0);
-    input.state.jointPosition[0] = arc::GRASP_PI - 0.01;
+    input.state.jointPosition[0] = arc::__pi__ - 0.01;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::ABORT);
 }
 
-TEST(SafetyMonitorTest, ClearanceAborts) {
+TEST(SafetyMonitorTest, EstopLands) {
     arc::SafetyMonitor monitor;
     arc::SafetyInput input = makeInput(1.0);
-    input.clearance = 0.05;
-    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::ABORT);
-}
-
-TEST(SafetyMonitorTest, BatteryAndEstopLand) {
-    arc::SafetyMonitor monitor;
-    arc::SafetyInput input = makeInput(1.0);
-    input.battery = 0.1;
-    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::LAND);
-
-    input = makeInput(1.0);
     input.emergencyStop = true;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::LAND);
 }

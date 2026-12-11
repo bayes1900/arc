@@ -30,10 +30,14 @@ def matchesMode(comm, args, mode):
     isGraspNode = comm == "grasp_node"
     isPlant = comm.startswith("python") and "run_ua_quad_plant.py" in args
     isProbe = comm.startswith("python") and "grasp_probe.py" in args
+    isPx4Bridge = "px4_alloc_bridge" in args
+    isPx4Agent = comm.startswith("MicroXRCEAgent")
+    isPx4 = comm == "px4" and "etc/init.d-posix/rcS" in args
     if mode == "all":
-        return isLaunch or isBridge or isGraspNode or isPlant or isProbe
+        return (isLaunch or isBridge or isGraspNode or isPlant or isProbe
+                or isPx4Bridge or isPx4Agent or isPx4)
     if mode == "plant":
-        return isPlant or isProbe
+        return isPlant or isProbe or isPx4
     if mode == "probe":
         return isProbe
     return False

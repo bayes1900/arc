@@ -39,6 +39,9 @@ public:
         imuPoses_.clear();
         lastLidarEndTime_ = 0.0;
     }
+    double accScale() const {
+        return kGravity / std::max(meanAcc_.norm(), 1e-6);
+    }
     void process(const MeasurementGroup& meas, LioEkf& kf, LioCloud& undistorted) {
         if (meas.imu.empty()) {
             return;

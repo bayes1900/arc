@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -82,6 +83,85 @@ struct Vector3iHash {
         return seed;
     }
 };
+
+inline Eigen::Isometry3d poseFromXyzRpy(const Eigen::Vector3d& xyz, double roll, double pitch, double yaw) {
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.linear() = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix()
+        * Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()).toRotationMatrix()
+        * Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX()).toRotationMatrix();
+    pose.translation() = xyz;
+    return pose;
+}
+
+inline Eigen::Matrix3d rotationFromRpy(double roll, double pitch, double yaw) {
+    return poseFromXyzRpy(Eigen::Vector3d::Zero(), roll, pitch, yaw).linear();
+}
+
+inline Eigen::Quaterniond quaternionFromRpy(double roll, double pitch, double yaw) {
+    Eigen::Quaterniond quaternion(rotationFromRpy(roll, pitch, yaw));
+    quaternion.normalize();
+    return quaternion;
+}
+
+inline Eigen::Vector3d rpyFromQuaternion(const Eigen::Quaterniond& orientation) {
+    const Eigen::Matrix3d rotation = orientation.normalized().toRotationMatrix();
+    return Eigen::Vector3d(
+        std::atan2(rotation(2, 1), rotation(2, 2)),
+        std::asin(std::max(-1.0, std::min(1.0, -rotation(2, 0)))),
+        std::atan2(rotation(1, 0), rotation(0, 0))
+    );
+}
+
+inline Eigen::Isometry3d poseFromXyzQuaternion(const Eigen::Vector3d& xyz, const Eigen::Quaterniond& orientation) {
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.linear() = orientation.normalized().toRotationMatrix();
+    pose.translation() = xyz;
+    return pose;
+}
+
+inline Eigen::Vector3d rotationError(const Eigen::Matrix3d& desired, const Eigen::Matrix3d& current) {
+    const Eigen::AngleAxisd delta(desired * current.transpose());
+    if (std::abs(delta.angle()) < 1e-12) {
+        return Eigen::Vector3d::Zero();
+    }
+    return delta.axis() * delta.angle();
+}
+
+inline void clampNorm(Eigen::Vector3d& vector, double maxNorm) {
+    const double norm = vector.norm();
+    if (maxNorm <= 0.0) {
+        vector.setZero();
+    } else if (norm > maxNorm && norm > 1e-12) {
+        vector *= maxNorm / norm;
+    }
+}
+
+inline Eigen::Quaterniond advanceOrientation(
+    const Eigen::Quaterniond& from,
+    const Eigen::Quaterniond& to,
+    double maxAngle
+) {
+    const Eigen::Quaterniond start = from.normalized();
+    const Eigen::Quaterniond target = to.normalized();
+    Eigen::Quaterniond error = start.conjugate() * target;
+    if (error.w() < 0.0) {
+        error.coeffs() *= -1.0;
+    }
+    const double angle = 2.0 * std::acos(
+        std::max(-1.0, std::min(1.0, error.w())));
+    if (angle <= maxAngle || angle < 1e-9) {
+        return target;
+    }
+    if (maxAngle <= 0.0) {
+        return start;
+    }
+    return (start * Eigen::Quaterniond::Identity().slerp(
+        maxAngle / angle, error)).normalized();
+}
+
+inline double clampValue(double value, double lower, double upper) {
+    return std::max(lower, std::min(upper, value));
+}
 
 } // misc
 } // arc

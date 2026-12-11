@@ -18,12 +18,11 @@ arc::MpcReference hoverReference(const arc::UamState& state, const arc::EeState&
     reference.eeOrientation = ee.orientation;
     reference.joint = state.jointPosition;
     reference.baseYaw = 0.0;
-    reference.gripper = 0.0;
     return reference;
 }
 
 TEST(UnderactTest, HoverCommandIsFinite) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -40,7 +39,7 @@ TEST(UnderactTest, HoverCommandIsFinite) {
     arc::UamCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
     EXPECT_EQ(mpc.lastStatus(), 0);
-    EXPECT_EQ(command.backend, arc::MpcBackendKind::Underact);
+    EXPECT_EQ(command.backend, arc::MpcBackendKind::UnderAct);
     EXPECT_TRUE(std::isfinite(command.thrust));
     EXPECT_TRUE(command.torque.allFinite());
     EXPECT_TRUE(command.joint.allFinite());
@@ -51,7 +50,7 @@ TEST(UnderactTest, HoverCommandIsFinite) {
 }
 
 TEST(UnderactTest, TiltCommandRespectsLimits) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -77,7 +76,7 @@ TEST(UnderactTest, TiltCommandRespectsLimits) {
 }
 
 TEST(UnderactTest, RepeatedSolveReusesTrajectory) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -99,7 +98,7 @@ TEST(UnderactTest, RepeatedSolveReusesTrajectory) {
 }
 
 TEST(UnderactTest, TimeStepsMatchGenerator) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -113,7 +112,7 @@ TEST(UnderactTest, TimeStepsMatchGenerator) {
 }
 
 TEST(UnderactTest, WarmUpBuildsTrajectory) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -140,7 +139,7 @@ TEST(UnderactTest, WarmUpBuildsTrajectory) {
 }
 
 TEST(UnderactTest, StaleTrajectoryFallsBackToCold) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -160,15 +159,48 @@ TEST(UnderactTest, StaleTrajectoryFallsBackToCold) {
     ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
 }
 
+TEST(UnderactTest, SequenceSolveUsesNodeGrid) {
+    arc::UnderAct mpc;
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::UamKinematics kinematics;
+    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::MpcReference reference = hoverReference(state, ee);
+
+    const auto& times = mpc.nodeTimes();
+    ASSERT_EQ(times.size(), static_cast<size_t>(arc::kMpcHorizon + 1));
+    EXPECT_DOUBLE_EQ(times[0], 0.0);
+    EXPECT_NEAR(times[arc::kMpcHorizon], 0.64, 1e-9);
+    for (int stage = 0; stage < arc::kMpcHorizon; ++ stage) {
+        EXPECT_NEAR(times[stage + 1] - times[stage],
+            mpc.timeSteps()[stage], 1e-12);
+    }
+
+    arc::MpcReferenceSequence sequence;
+    sequence.fill(reference);
+    sequence[arc::kMpcHorizon].baseVelocity = arc::Vec3d(0.1, 0.0, 0.0);
+    arc::UamCommand command;
+    ASSERT_TRUE(mpc.solve(state, sequence, state.position, command));
+    EXPECT_GT(command.thrust, 0.0);
+    EXPECT_TRUE(command.joint.allFinite());
+}
+
 TEST(UnderactTest, ResetClearsSolver) {
-    arc::Underact mpc;
+    arc::UnderAct mpc;
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
     mpc.reset();
     EXPECT_TRUE(mpc.initialized());
     EXPECT_EQ(mpc.lastStatus(), 0);
-    EXPECT_EQ(mpc.kind(), arc::MpcBackendKind::Underact);
+    EXPECT_EQ(mpc.kind(), arc::MpcBackendKind::UnderAct);
 }
 
 } // namespace

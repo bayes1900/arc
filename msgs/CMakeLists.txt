@@ -28,6 +28,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GraspCommand.msg"
   "msg/GraspState.msg"
   "msg/GraspMetrics.msg"
+  "msg/LioStatus.msg"
   "srv/SolveTsp.srv"
   DEPENDENCIES std_msgs geometry_msgs
 )

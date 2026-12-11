@@ -2,84 +2,87 @@
 
 #include <base/iarc.h>
 #include <grasp/core/graspdata.h>
-#include <grasp/core/graspgeometry.h>
+#include <base/misc.h>
 #include <grasp/mpc/mpcbackend.h>
-#include <acados_solver_ocp_uam_mpc_underactuated_23271346.h>
+#include <acados_solver_ocp_uam_mpc_underactuated_290a4e05.h>
 
 namespace arc {
 
 namespace uam_mpc_underactuated_generated {
 
-using SolverCapsule = ocp_uam_mpc_underactuated_23271346_solver_capsule;
+using SolverCapsule = ocp_uam_mpc_underactuated_290a4e05_solver_capsule;
 
-constexpr int NX = OCP_UAM_MPC_UNDERACTUATED_23271346_NX;
-constexpr int NU = OCP_UAM_MPC_UNDERACTUATED_23271346_NU;
-constexpr int NP = OCP_UAM_MPC_UNDERACTUATED_23271346_NP;
-constexpr int NY = OCP_UAM_MPC_UNDERACTUATED_23271346_NY;
-constexpr int NYE = OCP_UAM_MPC_UNDERACTUATED_23271346_NYN;
-constexpr int N = OCP_UAM_MPC_UNDERACTUATED_23271346_N;
+constexpr int NX = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NX;
+constexpr int NU = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NU;
+constexpr int NP = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NP;
+constexpr int NY = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NY;
+constexpr int NYE = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NYN;
+constexpr int N = OCP_UAM_MPC_UNDERACTUATED_290A4E05_N;
+static_assert(N == kMpcHorizon, "acados horizon must match kMpcHorizon");
 
 inline SolverCapsule* createCapsule() {
-    return ocp_uam_mpc_underactuated_23271346_acados_create_capsule();
+    return ocp_uam_mpc_underactuated_290a4e05_acados_create_capsule();
 }
 
 inline int createSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_23271346_acados_create(capsule);
+    return ocp_uam_mpc_underactuated_290a4e05_acados_create(capsule);
 }
 
 inline int freeSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_23271346_acados_free(capsule);
+    return ocp_uam_mpc_underactuated_290a4e05_acados_free(capsule);
 }
 
 inline int freeCapsule(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_23271346_acados_free_capsule(capsule);
+    return ocp_uam_mpc_underactuated_290a4e05_acados_free_capsule(capsule);
 }
 
 inline int reset(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_23271346_acados_reset(capsule, 1, 1, 1, 1);
+    return ocp_uam_mpc_underactuated_290a4e05_acados_reset(capsule, 1, 1, 1, 1);
 }
 
 inline int updateParams(SolverCapsule* capsule, int stage, double* params) {
-    return ocp_uam_mpc_underactuated_23271346_acados_update_params(capsule, stage, params, NP);
+    return ocp_uam_mpc_underactuated_290a4e05_acados_update_params(capsule, stage, params, NP);
 }
 
 inline int solve(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_23271346_acados_solve(capsule);
+    return ocp_uam_mpc_underactuated_290a4e05_acados_solve(capsule);
 }
 
 } // namespace uam_mpc_underactuated_generated
 
 struct UnderactOptions {
     double outputFilterGain{0.6};
-    double armVelocityLimit{0.5236};
     double controlDt{0.01};
     double mass{4.4069};
     double gravity{9.81};
     double maxThrust{92.0};
     double maxTorque{10.0};
+    double maxTilt{0.45};
+    double maxAngularVelocity{2.0};
     Vec3d tauExt{Vec3d::Zero()};
     Vec4d jointBias{Vec4d::Zero()};
-    Vec4d jointMin{Vec4d(-0.5 * GRASP_PI, -2.6, -2.6, -2.6)};
-    Vec4d jointMax{Vec4d(0.5 * GRASP_PI, 2.6, 2.6, 2.6)};
+    Vec4d jointMin{Vec4d(-0.5 * __pi__, -2.6, -2.6, -2.6)};
+    Vec4d jointMax{Vec4d(0.5 * __pi__, 2.6, 2.6, 2.6)};
     double maxWarmStartAge{0.1};
+    bool warmStartTrajectory{true};
     int maxShiftStages{uam_mpc_underactuated_generated::N / 2};
     int maxConsecutiveFailures{2};
     bool coldStartQpAfterFailure{true};
 };
 
-class Underact : public MpcBackend {
+class UnderAct : public MpcBackend {
 public:
-    explicit Underact(
+    explicit UnderAct(
         const UnderactOptions& options = UnderactOptions())
         : options_(options)
     {}
 
-    ~Underact() override {
+    ~UnderAct() override {
         free();
     }
 
-    Underact(const Underact&) = delete;
-    Underact& operator=(const Underact&) = delete;
+    UnderAct(const UnderAct&) = delete;
+    UnderAct& operator=(const UnderAct&) = delete;
 
     bool initialize() override {
         if (capsule_ != nullptr) {
@@ -99,6 +102,7 @@ public:
         hasLastCommand_ = false;
         hasTrajectory_ = false;
         hasSuccessTime_ = false;
+        lastSuccessTime_ = 0.0;
         consecutiveFailures_ = 0;
         needsWarmUp_ = true;
         qpWarmStartCold_ = false;
@@ -134,13 +138,32 @@ public:
         measuredDt_ = std::max(0.0, dt);
     }
 
+    void setAppliedCommand(const UamCommand& command) override {
+        uPrev_ = VecXd(8);
+        uPrev_[0] = command.thrust;
+        uPrev_.segment<3>(1) = command.torque;
+        uPrev_.tail<4>() = command.joint;
+        hasLastCommand_ = true;
+    }
+
     bool solve(
         const UamState& state,
         const MpcReference& reference,
         const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
-        return solveInternal_(state, reference, basePositionReference, command, true);
+        MpcReferenceSequence sequence;
+        sequence.fill(reference);
+        return solveInternal_(state, sequence, basePositionReference, command, true);
+    }
+
+    bool solve(
+        const UamState& state,
+        const MpcReferenceSequence& sequence,
+        const Vec3d& basePositionReference,
+        UamCommand& command
+    ) override {
+        return solveInternal_(state, sequence, basePositionReference, command, true);
     }
 
     bool warmUp(
@@ -149,13 +172,15 @@ public:
         const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
-        return solveInternal_(state, reference, basePositionReference, command, false);
+        MpcReferenceSequence sequence;
+        sequence.fill(reference);
+        return solveInternal_(state, sequence, basePositionReference, command, false);
     }
 
 private:
     bool solveInternal_(
         const UamState& state,
-        const MpcReference& reference,
+        const MpcReferenceSequence& sequence,
         const Vec3d& basePositionReference,
         UamCommand& command,
         bool commit
@@ -170,19 +195,13 @@ private:
         const double controlDt = measuredDt_ > 0.0 ? measuredDt_ : options_.controlDt;
 
         std::array<double, uam_mpc_underactuated_generated::NX> x0 = makeState_(state);
-        std::array<double, uam_mpc_underactuated_generated::NP> params =
-            makeParams_(reference, basePositionReference);
-        std::array<double, uam_mpc_underactuated_generated::NY> yref =
-            makeStageReference_(reference);
-        std::array<double, uam_mpc_underactuated_generated::NYE> yrefTerminal =
-            makeTerminalReference_(reference);
 
-        const auto solveStart = std::chrono::steady_clock::now();
+        const double solveStart = state.stamp;
         double elapsed = 0.0;
         int shiftStages = 0;
         bool useTrajectory = false;
-        if (hasTrajectory_ && hasSuccessTime_) {
-            elapsed = std::chrono::duration<double>(solveStart - lastSuccessTime_).count();
+        if (options_.warmStartTrajectory && hasTrajectory_ && hasSuccessTime_) {
+            elapsed = solveStart - lastSuccessTime_;
             if (elapsed >= 0.0 && elapsed <= options_.maxWarmStartAge) {
                 shiftStages = nearestShiftStage_(elapsed);
                 if (shiftStages <= std::min(options_.maxShiftStages, uam_mpc_underactuated_generated::N - 1)) {
@@ -227,16 +246,23 @@ private:
         }
 
         for (int stage = 0; stage < uam_mpc_underactuated_generated::N; ++ stage) {
+            const MpcReference& stageReference = sequence[stage];
+            auto params = makeParams_(stageReference, basePositionReference);
+            auto yref = makeStageReference_(stageReference);
             ocp_nlp_cost_model_set(
                 capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
                 stage, "yref", yref.data());
             uam_mpc_underactuated_generated::updateParams(capsule_, stage, params.data());
         }
+        const MpcReference& terminalReference =
+            sequence[uam_mpc_underactuated_generated::N];
+        auto terminalParams = makeParams_(terminalReference, basePositionReference);
+        auto yrefTerminal = makeTerminalReference_(terminalReference);
         ocp_nlp_cost_model_set(
             capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
             uam_mpc_underactuated_generated::N, "yref", yrefTerminal.data());
         uam_mpc_underactuated_generated::updateParams(
-            capsule_, uam_mpc_underactuated_generated::N, params.data());
+            capsule_, uam_mpc_underactuated_generated::N, terminalParams.data());
 
         if (qpWarmStartCold_) {
             setQpWarmStart_(false);
@@ -254,6 +280,15 @@ private:
         if (solveStatus != 0) {
             if (commit) {
                 ++ consecutiveFailures_;
+                if (consecutiveFailures_ == 1
+                    || consecutiveFailures_ % 25 == 0) {
+                    std::fprintf(stderr,
+                        "MPCFAIL status=%d fail=%d solve=%.1fms elapsed=%.3f "
+                        "shift=%d warm=%d cold=%d\n",
+                        solveStatus, consecutiveFailures_, solveMs, elapsed,
+                        shiftStages, usedTrajectoryGuess ? 1 : 0,
+                        qpWarmStartCold_ ? 1 : 0);
+                }
                 if (consecutiveFailures_ >= options_.maxConsecutiveFailures) {
                     hasTrajectory_ = false;
                     needsWarmUp_ = true;
@@ -276,12 +311,6 @@ private:
         }
         if (!commit) {
             ++ warmUpCount_;
-            if (warmUpCount_ % 100 == 0) {
-                std::fprintf(stderr,
-                    "WARMDBG count=%d shift=%d stages=%d age=%.3f fail=%d\n",
-                    warmUpCount_, usedTrajectoryGuess ? 1 : 0, shiftStages,
-                    elapsed, consecutiveFailures_);
-            }
         } else if (!hasLoggedFirstCommit_) {
             hasLoggedFirstCommit_ = true;
             std::fprintf(stderr,
@@ -310,22 +339,17 @@ private:
         ocp_nlp_out_get(
             capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_out,
             1, "x", xNext.data());
-        if (++ debugCount_ % 100 == 0) {
+        if (commit && (++ debugCount_ % 500) == 0) {
             std::fprintf(stderr,
-                "MPCDBG warm=%d shift=%d stages=%d age=%.3f fail=%d "
-                "x0=(%.3f,%.3f,%.3f) x1=(%.3f,%.3f,%.3f) ref=(%.3f,%.3f,%.3f) "
-                "eeRef=(%.3f,%.3f,%.3f) uJ=(%.3f,%.3f,%.3f,%.3f) "
-                "x1J=(%.3f,%.3f,%.3f,%.3f) q=(%.3f,%.3f,%.3f,%.3f)\n",
-                commit ? 0 : 1, usedTrajectoryGuess ? 1 : 0, shiftStages,
-                elapsed, consecutiveFailures_,
+                "BASEDBG x0=(%.3f,%.3f,%.3f) ref=(%.3f,%.3f,%.3f) xN=(%.3f,%.3f,%.3f) u0=(%.3f,%.3f,%.3f,%.3f)\n",
                 state.position.x(), state.position.y(), state.position.z(),
-                xNext[0], xNext[1], xNext[2],
-                basePositionReference.x(), basePositionReference.y(), basePositionReference.z(),
-                reference.eePosition.x(), reference.eePosition.y(), reference.eePosition.z(),
-                uOpt[4], uOpt[5], uOpt[6], uOpt[7],
-                xNext[13], xNext[14], xNext[15], xNext[16],
-                state.jointPosition[0], state.jointPosition[1],
-                state.jointPosition[2], state.jointPosition[3]);
+                basePositionReference.x(), basePositionReference.y(),
+                basePositionReference.z(),
+                xTrajectory_[uam_mpc_underactuated_generated::N][0],
+                xTrajectory_[uam_mpc_underactuated_generated::N][1],
+                xTrajectory_[uam_mpc_underactuated_generated::N][2],
+                uTrajectory_[0][0], uTrajectory_[0][1],
+                uTrajectory_[0][2], uTrajectory_[0][3]);
         }
         Eigen::Quaterniond predicted(
             xNext[6], xNext[7], xNext[8], xNext[9]);
@@ -358,11 +382,10 @@ private:
         command.thrust = uCommand[0];
         command.torque = uCommand.segment<3>(1);
         command.joint = armCommand;
-        command.gripper = reference.gripper;
         command.mode = 0;
         command.orientation = predicted;
         command.force = command.orientation.toRotationMatrix().col(2) * command.thrust;
-        command.backend = MpcBackendKind::Underact;
+        command.backend = MpcBackendKind::UnderAct;
         return true;
     }
 
@@ -376,6 +399,7 @@ public:
         hasLastCommand_ = false;
         hasTrajectory_ = false;
         hasSuccessTime_ = false;
+        lastSuccessTime_ = 0.0;
         consecutiveFailures_ = 0;
         needsWarmUp_ = true;
         qpWarmStartCold_ = false;
@@ -400,7 +424,7 @@ public:
     }
 
     MpcBackendKind kind() const override {
-        return MpcBackendKind::Underact;
+        return MpcBackendKind::UnderAct;
     }
 
     bool hasTrajectory() const override {
@@ -413,6 +437,10 @@ public:
 
     const std::array<double, uam_mpc_underactuated_generated::N>& timeSteps() const {
         return timeSteps_;
+    }
+
+    const std::array<double, kMpcHorizon + 1>& nodeTimes() const override {
+        return nodeTimes_;
     }
 
 private:
@@ -527,6 +555,9 @@ private:
         const MpcReference& reference
     ) const {
         std::array<double, uam_mpc_underactuated_generated::NY> yref{};
+        for (int i = 0; i < 3; ++ i) {
+            yref[6 + i] = reference.baseVelocity[i];
+        }
         for (int i = 0; i < 4; ++ i) {
             yref[13 + i] = reference.joint[i];
         }
@@ -538,6 +569,9 @@ private:
         const MpcReference& reference
     ) const {
         std::array<double, uam_mpc_underactuated_generated::NYE> yref{};
+        for (int i = 0; i < 3; ++ i) {
+            yref[6 + i] = reference.baseVelocity[i];
+        }
         for (int i = 0; i < 4; ++ i) {
             yref[13 + i] = reference.joint[i];
         }
@@ -558,7 +592,7 @@ private:
     ControlTrajectory uTrajectory_{};
     std::array<double, uam_mpc_underactuated_generated::N> timeSteps_{};
     std::array<double, uam_mpc_underactuated_generated::N + 1> nodeTimes_{};
-    std::chrono::steady_clock::time_point lastSuccessTime_{};
+    double lastSuccessTime_{0.0};
     bool hasLastCommand_{false};
     bool hasTrajectory_{false};
     bool hasSuccessTime_{false};

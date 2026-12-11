@@ -93,6 +93,26 @@ public:
     Vec3d velocity() const {
         return state_.vel;
     }
+    LioState stateCopy() const {
+        return state_;
+    }
+    double imuAccScale() const {
+        return imuProcessor_.accScale();
+    }
+    int effectivePoints() const {
+        return effctFeatNum_;
+    }
+    double meanResidual() const {
+        double sum = 0.0;
+        int count = 0;
+        for (size_t i = 0; i < resLast_.size(); ++ i) {
+            if (i < pointSelectedSurf_.size() && pointSelectedSurf_[i]) {
+                sum += resLast_[i];
+                ++ count;
+            }
+        }
+        return count > 0 ? sum / count : 0.0;
+    }
     LioCloud::Ptr registeredCloud() const {
         auto cloud = std::make_shared<LioCloud>();
         cloud->resize(featsUndistort_->size());

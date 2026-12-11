@@ -36,7 +36,7 @@ TEST(AttitudeControllerTest, ClampsTilt) {
         arc::Vec3d(100.0, 0.0, 1.0), 0.0);
 
     ASSERT_TRUE(setpoint.valid);
-    const double tilt = std::acos(arc::clampValue(
+    const double tilt = std::acos(arc::misc::clampValue(
         setpoint.orientation.toRotationMatrix()(2, 2), -1.0, 1.0));
     EXPECT_LE(tilt, controller.params().maxTilt + 1e-9);
     EXPECT_GT(tilt, 0.0);

@@ -1,0 +1,53 @@
+# Temporary camera description for Phase 3.
+#
+# No real camera has been selected yet. Intrinsics are copied from the current
+# VIO calibration; extrinsics are placeholders and must be replaced by a real
+# hand-eye calibration. The perception package reads only this file, so moving
+# to hardware should not require code changes.
+
+cameras:
+  front:
+    enabled: true
+    parent_frame: base_link
+    xyz: [0.12, 0.0, 0.02]
+    rpy: [0.0, 0.0, 0.0]
+    width: 640
+    height: 480
+    fps: 30.0
+    intrinsics:
+      fx: 387.229
+      fy: 387.229
+      cx: 321.046
+      cy: 243.449
+    depth:
+      min: 0.1
+      max: 3.0
+      noise_std: 0.005
+    topics:
+      color: /sensor/camera_front/color/image_rect
+      depth: /sensor/camera_front/depth/image_rect
+      color_info: /sensor/camera_front/color/camera_info
+      depth_info: /sensor/camera_front/depth/camera_info
+
+  wrist:
+    enabled: true
+    parent_frame: ee_link
+    xyz: [0.0, 0.0, 0.05]
+    rpy: [0.0, 0.0, 0.0]
+    width: 640
+    height: 480
+    fps: 30.0
+    intrinsics:
+      fx: 387.229
+      fy: 387.229
+      cx: 321.046
+      cy: 243.449
+    depth:
+      min: 0.05
+      max: 1.0
+      noise_std: 0.003
+    topics:
+      color: /sensor/camera_wrist/color/image_rect
+      depth: /sensor/camera_wrist/depth/image_rect
+      color_info: /sensor/camera_wrist/color/camera_info
+      depth_info: /sensor/camera_wrist/depth/camera_info

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -32,6 +33,23 @@ void LioNode::loadParams_() {
     bodyFrame_ = node_->declare_parameter<std::string>("body_frame", "imu");
     publishTf_ = node_->declare_parameter<bool>("publish_tf", true);
     publishCloud_ = node_->declare_parameter<bool>("publish_cloud", true);
+    velocityFilterAlpha_ = node_->declare_parameter<double>(
+        "velocity_filter_alpha", 1.0);
+    velocityFilterDegradedAlpha_ = node_->declare_parameter<double>(
+        "velocity_filter_degraded_alpha", 0.0);
+    debugVelocity_ = std::getenv("LIO_DEBUG_VELOCITY") != nullptr;
+    lidarDropTimeout_ = node_->declare_parameter<double>(
+        "lidar_drop_timeout", 0.35);
+    imuDropTimeout_ = node_->declare_parameter<double>(
+        "imu_drop_timeout", 0.15);
+    positionJumpLimit_ = node_->declare_parameter<double>(
+        "position_jump_limit", 0.25);
+    minEffectivePoints_ = node_->declare_parameter<int>(
+        "min_effective_points", 20);
+    degradedEffectivePoints_ = node_->declare_parameter<int>(
+        "degraded_effective_points", 3000);
+    degradedMatchResidual_ = node_->declare_parameter<double>(
+        "degraded_match_residual", 0.08);
     initialPose_ = node_->declare_parameter<std::vector<double>>(
         "initial_pose", std::vector<double>{});
 
@@ -61,11 +79,14 @@ void LioNode::initRos_() {
 
     odomPub_ = node_->create_publisher<nav_msgs::msg::Odometry>("odom", 100);
     cloudPub_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>("cloud_registered", 10);
+    statusPub_ = node_->create_publisher<arcmsgs::msg::LioStatus>("status", 10);
     if (publishTf_) {
         tfBroadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(node_);
     }
 
     pipeline_ = std::make_unique<LioPipeline>(config_, publishCloud_);
+    pipeline_->setDegradedThresholds(
+        degradedEffectivePoints_, degradedMatchResidual_);
     pipeline_->start();
 
     publishTimer_ = node_->create_wall_timer(
@@ -100,8 +121,38 @@ void LioNode::publishState_() {
     if (!pipeline_) {
         return;
     }
+    ++ statusTick_;
+    if (statusTick_ % 10 == 0) {
+        publishStatus_(node_->now().seconds());
+    }
+    LioOutput scan;
+    if (publishCloud_ && pipeline_->getOutput(scan) && scan.valid
+        && scan.cloud && !scan.cloud->empty() && scan.stamp > lastCloudStamp_) {
+        const Mat4d initial = initialTransform_();
+        pcl::PointCloud<pcl::PointXYZI> cloud;
+        cloud.reserve(scan.cloud->size());
+        for (const LioPoint& point : scan.cloud->points) {
+            const Eigen::Vector4d local(point.x, point.y, point.z, 1.0);
+            const Eigen::Vector4d worldPoint = initial * local;
+            pcl::PointXYZI converted;
+            converted.x = static_cast<float>(worldPoint.x());
+            converted.y = static_cast<float>(worldPoint.y());
+            converted.z = static_cast<float>(worldPoint.z());
+            converted.intensity = point.intensity;
+            cloud.push_back(converted);
+        }
+        sensor_msgs::msg::PointCloud2 message;
+        pcl::toROSMsg(cloud, message);
+        message.header.stamp = rclcpp::Time(
+            static_cast<int64_t>(scan.stamp * 1e9));
+        message.header.frame_id = worldFrame_;
+        cloudPub_->publish(message);
+        lastCloudStamp_ = scan.stamp;
+    }
+
     LioOutput output;
-    if (!pipeline_->getOutput(output) || !output.valid || output.stamp <= lastPublishedStamp_) {
+    if (!pipeline_->getFastOutput(output) || !output.valid
+        || output.stamp <= lastPublishedStamp_) {
         return;
     }
 
@@ -113,7 +164,39 @@ void LioNode::publishState_() {
 
     const rclcpp::Time stamp(static_cast<int64_t>(output.stamp * 1e9));
     const Eigen::Quaterniond orientation(world.block<3, 3>(0, 0));
-    const Eigen::Vector3d velocity = initial.block<3, 3>(0, 0) * output.velocity;
+    Eigen::Vector3d velocity = initial.block<3, 3>(0, 0) * output.velocity;
+    const Eigen::Vector3d rawVelocity = velocity;
+    Eigen::Vector3d angularVelocity = output.angularVelocity;
+    const bool scanDegraded = pipeline_->scanDegraded();
+    const double filterAlpha = scanDegraded
+        ? velocityFilterDegradedAlpha_ : velocityFilterAlpha_;
+    if (filterAlpha < 1.0) {
+        if (!hasFilteredVelocity_) {
+            filteredLinearVelocity_ = velocity;
+            hasFilteredVelocity_ = true;
+        } else {
+            const double alpha = std::clamp(filterAlpha, 0.0, 1.0);
+            filteredLinearVelocity_ = alpha * velocity
+                + (1.0 - alpha) * filteredLinearVelocity_;
+        }
+        velocity = filteredLinearVelocity_;
+    }
+    if (debugVelocity_ && output.stamp - lastDebugStamp_ > 0.02
+        && (rawVelocity.norm() > 0.12
+            || (rawVelocity - velocity).norm() > 0.05)) {
+        lastDebugStamp_ = output.stamp;
+        std::fprintf(stderr,
+            "LIO_VEL t=%.3f raw=(%.3f,%.3f,%.3f) filt=(%.3f,%.3f,%.3f) "
+            "pos=(%.3f,%.3f,%.3f) scanVJump=%.3f scanPJump=%.3f "
+            "pts=%d res=%.4f deg=%d\n",
+            output.stamp,
+            rawVelocity.x(), rawVelocity.y(), rawVelocity.z(),
+            velocity.x(), velocity.y(), velocity.z(),
+            world(0, 3), world(1, 3), world(2, 3),
+            pipeline_->scanVelocityJump(), pipeline_->positionJump(),
+            pipeline_->effectivePoints(), pipeline_->matchResidual(),
+            scanDegraded ? 1 : 0);
+    }
 
     nav_msgs::msg::Odometry odom;
     odom.header.stamp = stamp;
@@ -129,6 +212,9 @@ void LioNode::publishState_() {
     odom.twist.twist.linear.x = velocity.x();
     odom.twist.twist.linear.y = velocity.y();
     odom.twist.twist.linear.z = velocity.z();
+    odom.twist.twist.angular.x = angularVelocity.x();
+    odom.twist.twist.angular.y = angularVelocity.y();
+    odom.twist.twist.angular.z = angularVelocity.z();
     odomPub_->publish(odom);
 
     if (tfBroadcaster_) {
@@ -146,27 +232,40 @@ void LioNode::publishState_() {
         tfBroadcaster_->sendTransform(transform);
     }
 
-    if (publishCloud_ && output.cloud && !output.cloud->empty()) {
-        pcl::PointCloud<pcl::PointXYZI> cloud;
-        cloud.reserve(output.cloud->size());
-        for (const LioPoint& point : output.cloud->points) {
-            const Eigen::Vector4d local(point.x, point.y, point.z, 1.0);
-            const Eigen::Vector4d worldPoint = initial * local;
-            pcl::PointXYZI converted;
-            converted.x = static_cast<float>(worldPoint.x());
-            converted.y = static_cast<float>(worldPoint.y());
-            converted.z = static_cast<float>(worldPoint.z());
-            converted.intensity = point.intensity;
-            cloud.push_back(converted);
-        }
-        sensor_msgs::msg::PointCloud2 message;
-        pcl::toROSMsg(cloud, message);
-        message.header.stamp = stamp;
-        message.header.frame_id = worldFrame_;
-        cloudPub_->publish(message);
-    }
-
     lastPublishedStamp_ = output.stamp;
+}
+
+void LioNode::publishStatus_(double now) {
+    arcmsgs::msg::LioStatus status;
+    status.header.stamp = node_->now();
+    status.header.frame_id = worldFrame_;
+    const double lidarStamp = pipeline_->lastLidarStamp();
+    const double imuStamp = pipeline_->lastImuStamp();
+    const double lidarAge = lidarStamp >= 0.0
+        ? std::max(0.0, now - lidarStamp) : 1e6;
+    const double imuAge = imuStamp >= 0.0
+        ? std::max(0.0, now - imuStamp) : 1e6;
+    status.lidar_age = lidarAge;
+    status.imu_age = imuAge;
+    status.position_jump = pipeline_->positionJump();
+    status.match_residual = pipeline_->matchResidual();
+    status.effective_points = pipeline_->effectivePoints();
+    status.valid = lidarStamp >= 0.0 && imuStamp >= 0.0;
+    if (lidarAge > lidarDropTimeout_) {
+        status.degraded = true;
+        status.reason = "lidar timeout";
+    } else if (imuAge > imuDropTimeout_) {
+        status.degraded = true;
+        status.reason = "imu timeout";
+    } else if (status.valid
+        && status.effective_points < minEffectivePoints_) {
+        status.degraded = true;
+        status.reason = "few features";
+    } else if (status.position_jump > positionJumpLimit_) {
+        status.degraded = true;
+        status.reason = "position jump";
+    }
+    statusPub_->publish(status);
 }
 
 LidarFrame LioNode::convertCloud_(const sensor_msgs::msg::PointCloud2& msg) const {

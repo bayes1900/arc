@@ -263,7 +263,7 @@ def main():
     ocp = buildOcp()
     ocp.code_gen_options.code_export_directory = outputDirectory
     ocp.code_gen_options.json_file = os.path.join(outputDirectory, "uam_mpc.json")
-    solver = AcadosOcpSolver(ocp, generate=True, build=True)
+    AcadosOcpSolver(ocp, generate=True, build=True)
     print("generated uam_mpc in", outputDirectory)
 
 
