@@ -17,6 +17,7 @@ struct SafetyConfig {
     int maxRecoveryEpisodes{3};
     double lioHoldTimeout{0.3};
     double lioAbortTimeout{5.0};
+    double clearanceHoldThreshold{0.06};
 };
 
 enum class SafetyAction : uint8_t {
@@ -42,6 +43,8 @@ struct SafetyInput {
     bool lioDegraded{false};
     double lioDegradedFor{0.0};
     std::string lioReason;
+    bool clearanceValid{false};
+    double clearance{0.0};
 };
 
 struct SafetyOutput {
@@ -90,6 +93,10 @@ public:
         if (std::abs(input.state.orientation.toRotationMatrix()(2, 2))
             < std::cos(config_.maxTilt)) {
             return {SafetyAction::ABORT, "tilt limit"};
+        }
+        if (input.clearanceValid
+            && input.clearance < config_.clearanceHoldThreshold) {
+            return {SafetyAction::HOLD, "obstacle clearance"};
         }
         for (int i = 0; i < 4; ++ i) {
             if (input.state.jointPosition[i] < grasp_.jointMin[i] + config_.jointMargin

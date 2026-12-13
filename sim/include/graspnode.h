@@ -7,6 +7,8 @@
 #include <grasp/mission/graspmission.h>
 #include <grasp/mission/graspverifier.h>
 #include <grasp/mission/safety.h>
+#include <grasp/perception/obstaclemap.h>
+#include <grasp/wrench/wrenchestimator.h>
 
 #include <arcmsgs/msg/attitude_command.hpp>
 #include <arcmsgs/msg/grasp_command.hpp>
@@ -23,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -70,6 +73,10 @@ private:
         GraspControllerConfig config;
         config.mass = mass_;
         config.fullyAct.mass = mass_;
+        config.comOffset = Vec3d(
+            node_->declare_parameter<double>("com_offset_x", -0.0144),
+            node_->declare_parameter<double>("com_offset_y", 0.0),
+            node_->declare_parameter<double>("com_offset_z", -0.0438));
 
         config.hoverThrustScale = hoverThrustScale_;
         config.hoverPositionGain = node_->declare_parameter<double>(
@@ -175,21 +182,96 @@ private:
         maxTargetAge_ = config.maxTargetAge;
         config.baseFilterTau = node_->declare_parameter<double>(
             "base_filter_tau", 0.0);
+        config.tracker.velocityGain = node_->declare_parameter<double>(
+            "tracker_velocity_gain", 0.3);
+        config.tracker.measurementVelocityGain = node_->declare_parameter<double>(
+            "tracker_measurement_velocity_gain", 0.0);
+        config.tracker.maxPredictionHorizon = node_->declare_parameter<double>(
+            "tracker_prediction_horizon", 0.1);
+        config.tracker.maxLinearVelocity = node_->declare_parameter<double>(
+            "tracker_max_linear_velocity", 1.0);
         config.grasp.toolOffset = Vec3d(
             node_->declare_parameter<double>("tool_offset_x", 0.0110),
             node_->declare_parameter<double>("tool_offset_y", -0.0321),
             node_->declare_parameter<double>("tool_offset_z", -0.1855));
         config.jointSpeedScale = node_->declare_parameter<double>(
             "joint_speed_scale", 1.0);
-        config.baseStationSlew = node_->declare_parameter<double>(
-            "base_station_slew", 0.2);
-        config.referenceLinearSpeed = node_->declare_parameter<double>(
-            "reference_linear_speed", 0.25);
-        config.referenceAngularSpeed = node_->declare_parameter<double>(
-            "reference_angular_speed", 0.5);
+        config.latchTargetFollowRate = node_->declare_parameter<double>(
+            "latch_target_follow_rate", 0.1);
+        config.taskTrajectory.referenceOmega = node_->declare_parameter<double>(
+            "task_reference_omega", 5.0);
+        config.taskTrajectory.maxLinearSpeed = node_->declare_parameter<double>(
+            "task_max_linear_speed", 0.25);
+        config.taskTrajectory.maxLinearAcceleration = node_->declare_parameter<double>(
+            "task_max_linear_acceleration", 0.5);
+        config.taskTrajectory.maxAngularSpeed = node_->declare_parameter<double>(
+            "task_max_angular_speed", 0.5);
+        config.taskTrajectory.baseReferenceOmega = node_->declare_parameter<double>(
+            "task_base_reference_omega", 3.0);
+        config.taskTrajectory.maxBaseLinearSpeed = node_->declare_parameter<double>(
+            "task_base_max_linear_speed", 0.25);
+        config.taskTrajectory.maxBaseLinearAcceleration = node_->declare_parameter<double>(
+            "task_base_max_linear_acceleration", 0.5);
+        config.taskTrajectory.baseYawReferenceOmega = node_->declare_parameter<double>(
+            "task_base_yaw_reference_omega", 3.0);
+        config.taskTrajectory.maxBaseYawSpeed = node_->declare_parameter<double>(
+            "task_base_max_yaw_speed", 0.5);
+        config.taskTrajectory.maxBaseYawAcceleration = node_->declare_parameter<double>(
+            "task_base_max_yaw_acceleration", 1.0);
+        config.underact.outputFilterGain = node_->declare_parameter<double>(
+            "output_filter_gain", 0.6);
+        const bool mapEnabled = node_->declare_parameter<bool>(
+            "map_enabled", false);
+        GraspMapConfig mapConfig;
+        mapConfig.cloudTopic = node_->declare_parameter<std::string>(
+            "map_cloud_topic", "");
+        mapConfig.worldFrame = worldFrame_;
+        mapConfig.updatePeriod = node_->declare_parameter<double>(
+            "map_update_period", 0.2);
+        mapConfig.maxCloudAge = node_->declare_parameter<double>(
+            "map_max_cloud_age", 0.5);
+        mapConfig.minRange = node_->declare_parameter<double>(
+            "map_min_range", 0.2);
+        mapConfig.maxRange = node_->declare_parameter<double>(
+            "map_max_range", 4.0);
+        mapConfig.minHeight = node_->declare_parameter<double>(
+            "map_min_height", -1.0);
+        mapConfig.maxHeight = node_->declare_parameter<double>(
+            "map_max_height", 2.5);
+        mapConfig.pointResolution = node_->declare_parameter<double>(
+            "map_point_resolution", 0.1);
+        mapConfig.maxPoints = node_->declare_parameter<int>(
+            "map_max_points", 2500);
+        config.obstacleAvoidanceEnabled = mapEnabled
+            && !mapConfig.cloudTopic.empty();
+        config.avoidanceClearance = node_->declare_parameter<double>(
+            "avoidance_clearance", 0.35);
+        config.avoidanceBand = node_->declare_parameter<double>(
+            "avoidance_band", 1.5);
+        config.avoidanceReplanMargin = node_->declare_parameter<double>(
+            "avoidance_replan_margin", 0.25);
+        config.avoidanceBaseOffsetLimit = node_->declare_parameter<double>(
+            "avoidance_base_offset_limit", 0.3);
+        config.avoidanceExclusionRadius = node_->declare_parameter<double>(
+            "avoidance_exclusion_radius", 0.35);
         controller_ = std::make_unique<GraspController>(config);
         if (!controller_->initialize()) {
             RCLCPP_ERROR(node_->get_logger(), "grasp MPC initialization failed; hover only");
+        }
+        if (config.obstacleAvoidanceEnabled) {
+            try {
+                obstacleMap_ = std::make_unique<GraspObstacleMap>(
+                    node_, mapConfig);
+                controller_->setObstacleField(obstacleMap_.get());
+                RCLCPP_INFO(
+                    node_->get_logger(), "obstacle map enabled topic=%s",
+                    mapConfig.cloudTopic.c_str());
+            } catch (const std::exception& error) {
+                RCLCPP_ERROR(
+                    node_->get_logger(),
+                    "obstacle map disabled: %s", error.what());
+                controller_->setAvoidanceEnabled(false);
+            }
         }
 
         AttitudeControllerParams attitudeParams;
@@ -206,6 +288,8 @@ private:
             "align_stable_duration", 0.2);
         missionConfig_.closeTimeout = node_->declare_parameter<double>("close_timeout", 1.0);
         missionConfig_.liftDuration = node_->declare_parameter<double>("lift_duration", 1.0);
+        missionConfig_.minLiftDuration = node_->declare_parameter<double>(
+            "min_lift_duration", 0.3);
         missionConfig_.liftHeight = node_->declare_parameter<double>("lift_height", 0.05);
         missionConfig_.verifyTimeout = node_->declare_parameter<double>("verify_timeout", 1.5);
         missionConfig_.placeDuration = node_->declare_parameter<double>("place_duration", 1.0);
@@ -222,6 +306,42 @@ private:
             node_->declare_parameter<double>("payload_com_x", 0.0),
             node_->declare_parameter<double>("payload_com_y", 0.0),
             node_->declare_parameter<double>("payload_com_z", 0.0));
+        wrenchParams_.enabled = node_->declare_parameter<bool>(
+            "wrench_est_enabled", false);
+        wrenchParams_.mass = mass_;
+        wrenchParams_.inertia = Vec3d(
+            node_->declare_parameter<double>("wrench_est_inertia_x", 0.07511),
+            node_->declare_parameter<double>("wrench_est_inertia_y", 0.09237),
+            node_->declare_parameter<double>("wrench_est_inertia_z", 0.12653));
+        wrenchParams_.velocityFilterTau = node_->declare_parameter<double>(
+            "wrench_est_velocity_filter_tau", 0.04);
+        wrenchParams_.forceFilterTau = node_->declare_parameter<double>(
+            "wrench_est_force_filter_tau", 0.08);
+        wrenchParams_.torqueFilterTau = node_->declare_parameter<double>(
+            "wrench_est_torque_filter_tau", 0.12);
+        wrenchParams_.calibDuration = node_->declare_parameter<double>(
+            "wrench_est_calib_duration", 1.0);
+        wrenchParams_.calibMaxLinearSpeed = node_->declare_parameter<double>(
+            "wrench_est_calib_max_linear_speed", 0.05);
+        wrenchParams_.calibMaxAngularSpeed = node_->declare_parameter<double>(
+            "wrench_est_calib_max_angular_speed", 0.2);
+        wrenchParams_.forceThreshold = node_->declare_parameter<double>(
+            "wrench_est_force_threshold", 0.3);
+        wrenchParams_.torqueThreshold = node_->declare_parameter<double>(
+            "wrench_est_torque_threshold", 0.03);
+        wrenchParams_.forceSteepness = node_->declare_parameter<double>(
+            "wrench_est_force_steepness", 2.0);
+        wrenchParams_.torqueSteepness = node_->declare_parameter<double>(
+            "wrench_est_torque_steepness", 2.0);
+        wrenchParams_.forceLimit = node_->declare_parameter<double>(
+            "wrench_est_force_limit", 10.0);
+        wrenchParams_.torqueLimit = node_->declare_parameter<double>(
+            "wrench_est_torque_limit", 2.0);
+        wrenchParams_.forceRateLimit = node_->declare_parameter<double>(
+            "wrench_est_force_rate_limit", 20.0);
+        wrenchParams_.torqueRateLimit = node_->declare_parameter<double>(
+            "wrench_est_torque_rate_limit", 5.0);
+        wrenchEstimator_.setParams(wrenchParams_);
         mission_ = std::make_unique<GraspMission>(missionConfig_);
 
         GraspVerifierConfig verifierConfig;
@@ -251,6 +371,8 @@ private:
             "lio_hold_timeout", 0.3);
         safetyConfig.lioAbortTimeout = node_->declare_parameter<double>(
             "lio_abort_timeout", 5.0);
+        safetyConfig.clearanceHoldThreshold = node_->declare_parameter<double>(
+            "safety_clearance_hold", 0.06);
         safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig, config.grasp);
     }
 
@@ -488,6 +610,8 @@ private:
                 break;
             case arcmsgs::msg::GraspCommand::COMMAND_ABORT:
                 mission_->abort(now, GraspResult::RETRYABLE, "operator abort");
+                wrenchEstimator_.reset();
+                hasLastUamCommand_ = false;
                 if (verifier_ != nullptr) {
                     verifier_->reset();
                 }
@@ -502,6 +626,8 @@ private:
                 break;
             case arcmsgs::msg::GraspCommand::COMMAND_HOME:
                 mission_->reset(now);
+                wrenchEstimator_.reset();
+                hasLastUamCommand_ = false;
                 if (verifier_ != nullptr) {
                     verifier_->reset();
                 }
@@ -542,6 +668,10 @@ private:
         }
         const double measuredDt = measuredDt_;
 
+        if (obstacleMap_) {
+            obstacleMap_->update(state_.position, state_.orientation);
+        }
+
         const bool targetValid = targetReceived_ && lastTarget_.valid
             && (now - lastTargetStamp_) <= targetTimeout_;
 
@@ -563,10 +693,40 @@ private:
             if (objectSecured && payloadPhase && !payloadActive_) {
                 controller_->setPayload(payloadMass_, payloadCom_);
                 payloadActive_ = true;
+                wrenchParams_.mass = mass_ + payloadMass_;
+                wrenchEstimator_.setParams(wrenchParams_);
             } else if ((!objectSecured || !payloadPhase) && payloadActive_) {
                 controller_->clearPayload();
                 payloadActive_ = false;
+                wrenchParams_.mass = mass_;
+                wrenchEstimator_.setParams(wrenchParams_);
             }
+        }
+
+        if (controller_ != nullptr && mission_ != nullptr
+            && wrenchEstimator_.params().enabled) {
+            const GraspState missionState = mission_->state();
+            const bool allowCalibration =
+                missionState == GraspState::IDLE
+                || missionState == GraspState::SEARCH;
+            const UamCommand estimatorCommand = hasLastUamCommand_
+                ? lastUamCommand_ : UamCommand();
+            const WrenchEstimate estimate = wrenchEstimator_.update(
+                state_, estimatorCommand, measuredDt, allowCalibration);
+            const int wrenchState = wrenchEstimator_.running() ? 2
+                : (wrenchEstimator_.calibrating() ? 1 : 0);
+            if (wrenchState != lastWrenchState_) {
+                std::fprintf(stderr,
+                    "WRENCH state=%s force=(%.3f,%.3f,%.3f) "
+                    "torque=(%.3f,%.3f,%.3f)\n",
+                    wrenchState == 2 ? "RUNNING"
+                        : (wrenchState == 1 ? "CALIBRATING" : "STOPPED"),
+                    estimate.forceWorld.x(), estimate.forceWorld.y(),
+                    estimate.forceWorld.z(), estimate.torqueBody.x(),
+                    estimate.torqueBody.y(), estimate.torqueBody.z());
+                lastWrenchState_ = wrenchState;
+            }
+            controller_->setDisturbanceEstimate(estimate);
         }
 
         const GraspMissionInput missionInput = makeMissionInput_(now, targetValid, objectSecured);
@@ -584,6 +744,10 @@ private:
             ? controller_->solveTimeMs() : 0.0;
         safetyInput.state = state_;
         safetyInput.emergencyStop = emergencyStop_;
+        safetyInput.clearanceValid = controller_ != nullptr
+            && controller_->clearanceValid();
+        safetyInput.clearance = controller_ != nullptr
+            ? controller_->minClearance() : 1e6;
         safetyInput.lioHealthEnabled = lioStatusEnabled_;
         if (lioStatusEnabled_) {
             const double statusAge = lastLioStatusReceipt_ < 0.0
@@ -625,6 +789,19 @@ private:
             updateSumMs_ = 0.0;
             updateMaxMs_ = 0.0;
             lastSafetyDebug_ = now;
+        }
+        if (obstacleMap_ && now - lastAvoidDebug_ > 1.0) {
+            lastAvoidDebug_ = now;
+            std::fprintf(stderr,
+                "AVOID ready=%d points=%zu cloudAge=%.3f minClear=%.3f "
+                "horizon=%.3f valid=%d replan=%d\n",
+                obstacleMap_->ready() ? 1 : 0,
+                obstacleMap_->pointCount(),
+                obstacleMap_->cloudAge(),
+                controller_ ? controller_->minClearance() : 1e6,
+                controller_ ? controller_->minHorizonClearance() : 1e6,
+                controller_ && controller_->clearanceValid() ? 1 : 0,
+                controller_ && controller_->avoidanceReplanRequested() ? 1 : 0);
         }
 
         UamCommand command;
@@ -733,6 +910,8 @@ private:
         }
         commandYaw = hoverYaw_;
         publishCommand_(command, commandYaw);
+        lastUamCommand_ = command;
+        hasLastUamCommand_ = true;
         publishState_(output);
     }
 
@@ -867,6 +1046,7 @@ private:
     GraspState lastMissionState_{GraspState::IDLE};
     double lastPreGraspDebug_{-1.0};
     double lastSafetyDebug_{-1.0};
+    double lastAvoidDebug_{-1.0};
     int safetyTicks_{0};
     int safetyHoldTicks_{0};
     int updateCalls_{0};
@@ -886,6 +1066,7 @@ private:
     rclcpp::TimerBase::SharedPtr controlTimer_;
 
     std::unique_ptr<GraspController> controller_;
+    std::unique_ptr<GraspObstacleMap> obstacleMap_;
     std::unique_ptr<AttitudeController> attitudeController_;
     std::unique_ptr<GraspMission> mission_;
     std::unique_ptr<GraspVerifier> verifier_;
@@ -913,6 +1094,11 @@ private:
     double payloadMass_{0.05};
     Vec3d payloadCom_{Vec3d::Zero()};
     bool payloadActive_{false};
+    WrenchEstimator wrenchEstimator_;
+    WrenchEstimatorParams wrenchParams_;
+    int lastWrenchState_{0};
+    UamCommand lastUamCommand_;
+    bool hasLastUamCommand_{false};
     bool preGrasp_{true};
     bool hasOdom_{false};
     bool hasJoint_{false};

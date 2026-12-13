@@ -14,14 +14,12 @@ public:
     virtual bool solve(
         const UamState& state,
         const MpcReference& reference,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) = 0;
 
     virtual bool solve(
         const UamState& state,
         const MpcReferenceSequence& sequence,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) = 0;
 
@@ -51,17 +49,24 @@ public:
         (void)dt;
     }
 
+    virtual void setVehicleParameters(double mass, const Vec3d& com) {
+        (void)mass;
+        (void)com;
+    }
+
+    virtual void setDisturbanceEstimate(const WrenchEstimate& estimate) {
+        (void)estimate;
+    }
+
     virtual void setAppliedCommand(const UamCommand& command) = 0;
 
     virtual bool warmUp(
         const UamState& state,
         const MpcReference& reference,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) {
         (void)state;
         (void)reference;
-        (void)basePositionReference;
         (void)command;
         return false;
     }

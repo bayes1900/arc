@@ -104,18 +104,16 @@ public:
     bool solve(
         const UamState& state,
         const MpcReference& reference,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
         MpcReferenceSequence sequence;
         sequence.fill(reference);
-        return solve(state, sequence, basePositionReference, command);
+        return solve(state, sequence, command);
     }
 
     bool solve(
         const UamState& state,
         const MpcReferenceSequence& sequence,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
         if (capsule_ == nullptr) {
@@ -135,7 +133,7 @@ public:
             0, "x", x0.data());
         for (int stage = 0; stage < uam_mpc_generated::N; ++ stage) {
             const MpcReference& stageReference = sequence[stage];
-            auto params = makeParams_(stageReference, basePositionReference);
+            auto params = makeParams_(stageReference);
             auto yref = makeStageReference_(stageReference);
             uam_mpc_generated::updateParams(capsule_, stage, params.data());
             ocp_nlp_cost_model_set(
@@ -144,7 +142,7 @@ public:
         }
         const MpcReference& terminalReference =
             sequence[uam_mpc_generated::N];
-        auto terminalParams = makeParams_(terminalReference, basePositionReference);
+        auto terminalParams = makeParams_(terminalReference);
         auto yrefTerminal = makeTerminalReference_(terminalReference);
         uam_mpc_generated::updateParams(
             capsule_, uam_mpc_generated::N, terminalParams.data());
@@ -260,8 +258,7 @@ private:
     }
 
     std::array<double, uam_mpc_generated::NP> makeParams_(
-        const MpcReference& reference,
-        const Vec3d& basePositionReference
+        const MpcReference& reference
     ) const {
         std::array<double, uam_mpc_generated::NP> params;
         const Eigen::Quaterniond orientation = reference.eeOrientation.normalized();
@@ -282,9 +279,9 @@ private:
         params[18] = uPrev_[7];
         params[19] = uPrev_[8];
         params[20] = uPrev_[9];
-        params[21] = basePositionReference[0];
-        params[22] = basePositionReference[1];
-        params[23] = basePositionReference[2];
+        params[21] = reference.basePosition[0];
+        params[22] = reference.basePosition[1];
+        params[23] = reference.basePosition[2];
         return params;
     }
 

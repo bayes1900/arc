@@ -45,9 +45,6 @@ grasp_node:
     attitude_ki: 0.0
     attitude_integral_limit: 0.5
     joint_speed_scale: 1.0
-    base_station_slew: 0.2
-    reference_linear_speed: 0.25
-    reference_angular_speed: 0.5
     lock_target_yaw: false
     min_base_height: 0.3
     align_position_tolerance: 0.012
@@ -91,6 +88,7 @@ grasp_node:
     warmup_enabled: true
     warmup_interval: 0.05
     warmup_max_state_age: 0.1
+    map_enabled: false
     joint_names:
       - arm_link1_yaw_joint
       - arm_link2_pitch_joint

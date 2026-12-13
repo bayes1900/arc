@@ -32,9 +32,12 @@ grasp_node:
     __pi__tch: 0.0
     grasp_yaw: 1.5707963267948966
     joint_speed_scale: 1.0
-    base_station_slew: 0.10
-    reference_linear_speed: 0.10
-    reference_angular_speed: 0.5
+    task_base_reference_omega: 4.0
+    task_base_max_linear_speed: 0.5
+    task_base_max_linear_acceleration: 1.0
+    task_base_yaw_reference_omega: 3.0
+    task_base_max_yaw_speed: 0.8
+    task_base_max_yaw_acceleration: 2.0
     lock_target_yaw: false
     max_target_age: 0.15
     base_filter_tau: 0.0
@@ -61,7 +64,7 @@ grasp_node:
     align_timeout: 20.0
     close_timeout: 1.5
     lift_duration: 4.0
-    lift_height: 0.10
+    lift_height: 0.12
     verify_timeout: 2.0
     place_duration: 2.0
     retreat_duration: 1.0
@@ -84,6 +87,41 @@ grasp_node:
     warmup_enabled: true
     warmup_interval: 0.05
     warmup_max_state_age: 0.1
+    map_enabled: true
+    map_cloud_topic: /sensor/lidar_1
+    map_update_period: 0.2
+    map_max_cloud_age: 0.5
+    map_min_range: 0.25
+    map_max_range: 3.5
+    map_min_height: -1.0
+    map_max_height: 2.5
+    map_point_resolution: 0.15
+    map_max_points: 2000
+    avoidance_clearance: 0.30
+    avoidance_band: 1.0
+    avoidance_replan_margin: 0.20
+    avoidance_base_offset_limit: 0.25
+    avoidance_exclusion_radius: 0.40
+    safety_clearance_hold: 0.05
+    sdfmap:
+      xlen: 10.0
+      ylen: 10.0
+      zlen: 3.5
+      groundHeight: -1.0
+      resolution: 0.15
+      inflation: 0.0
+      maxRayLength: 3.5
+      phit: 0.7
+      pmiss: 0.3
+      pmin: 0.12
+      pmax: 0.9
+      pocc: 0.8
+      boxMinX: -5.0
+      boxMinY: -5.0
+      boxMinZ: -1.0
+      boxMaxX: 5.0
+      boxMaxY: 5.0
+      boxMaxZ: 2.5
     joint_names:
       - arm_link1_yaw_joint
       - arm_link2_pitch_joint

@@ -249,11 +249,16 @@ if(TARGET arc::arc_grasp_mpc AND TARGET arc::arc_grasp_mpc_underactuated)
     nav_msgs
     sensor_msgs
     geometry_msgs
+    pcl_conversions
     arcmsgs
   )
 
   target_link_directories(grasp_node PRIVATE "${ACADOS_SOURCE_DIR}/lib")
-  target_link_libraries(grasp_node arc::arc_grasp_mpc arc::arc_grasp_mpc_underactuated)
+  target_link_libraries(grasp_node
+    arc::arc_grasp_mpc
+    arc::arc_grasp_mpc_underactuated
+    ${PCL_LIBRARIES}
+  )
   target_link_options(grasp_node PRIVATE "-Wl,--disable-new-dtags")
   set_target_properties(grasp_node PROPERTIES
     BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib"

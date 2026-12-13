@@ -13,6 +13,7 @@ struct GraspMissionConfig {
     double alignStableDuration{0.2};
     double closeTimeout{1.0};
     double liftDuration{1.0};
+    double minLiftDuration{0.3};
     double verifyTimeout{1.5};
     double placeDuration{1.0};
     double retreatDuration{1.0};
@@ -156,7 +157,8 @@ public:
                 break;
 
             case GraspState::LIFT:
-                if (elapsed >= config_.liftDuration) {
+                if ((input.objectSecured && elapsed >= config_.minLiftDuration)
+                    || elapsed >= config_.liftDuration) {
                     transition_(GraspState::VERIFY, input.now);
                 }
                 break;

@@ -92,6 +92,16 @@ def wrapAngle(angle):
     return ca.atan2(ca.sin(angle), ca.cos(angle))
 
 
+def smoothRelu(value, epsilon=1e-3):
+    return 0.5 * (value + ca.sqrt(value * value + epsilon * epsilon))
+
+
+def smoothHinge(value, beta=5.0):
+    # Softplus hinge: ~max(0, value) away from zero and smooth at the boundary.
+    arg = ca.fmin(beta * value, 20.0)
+    return ca.log(1.0 + ca.exp(arg)) / beta
+
+
 def armForwardKinematics(basePosition, baseQuat, joint):
     rotation = quatToRot(baseQuat)
     position = basePosition
@@ -123,21 +133,31 @@ def buildOcp():
     maxTorque = 2.5
     maxTilt = 0.45
     comOffset = np.array([-0.0144, 0.0, -0.0438])  # system CoM in base_link (FLU)
+    kpJoint = 100.0
+    kdJoint = 20.0
 
     model = AcadosModel()
-    x = ca.MX.sym("x", 17)
+    x = ca.MX.sym("x", 21)
     u = ca.MX.sym("u", 8)
     uPrev = ca.MX.sym("u_prev", 8)
     eePosRef = ca.MX.sym("ee_pos_ref", 3)
     eeQuatRef = ca.MX.sym("ee_quat_ref", 4)
+    eeVelRef = ca.MX.sym("ee_vel_ref", 3)
     armRef = ca.MX.sym("arm_ref", 4)
     basePosRef = ca.MX.sym("base_pos_ref", 3)
     yawRef = ca.MX.sym("yaw_ref", 1)
     tauExt = ca.MX.sym("tau_ext", 3)
     qBias = ca.MX.sym("q_bias", 4)
+    massParam = ca.MX.sym("mass", 1)
+    comParam = ca.MX.sym("com_offset", 3)
+    fExtW = ca.MX.sym("f_ext_w", 3)
+    esdfBase = ca.MX.sym("esdf_base", 4)
+    esdfEe = ca.MX.sym("esdf_ee", 4)
+    clearance = ca.MX.sym("clearance", 1)
     parameter = ca.vertcat(
-        eePosRef, eeQuatRef, armRef, uPrev, basePosRef, yawRef,
-        tauExt, qBias,
+        eePosRef, eeQuatRef, eeVelRef, armRef, uPrev, basePosRef, yawRef,
+        tauExt, qBias, massParam, comParam, fExtW, esdfBase, esdfEe,
+        clearance,
     )
 
     basePosition = x[0:3]
@@ -145,13 +165,19 @@ def buildOcp():
     baseQuat = x[6:10]
     angularVelocity = x[10:13]
     joint = x[13:17]
+    jointVelocity = x[17:21]
 
     thrust = u[0]
     torque = u[1:4]
     jointCommand = u[4:8]
 
-    rotation = quatToRot(baseQuat)
-    forceWorld = rotation @ ca.vertcat(0.0, 0.0, thrust)
+    baseQuatNorm = ca.fmax(
+        ca.sqrt(baseQuat[0] ** 2 + baseQuat[1] ** 2
+                + baseQuat[2] ** 2 + baseQuat[3] ** 2),
+        1e-6)
+    baseQuatUnit = baseQuat / baseQuatNorm
+    rotation = quatToRot(baseQuatUnit)
+    forceWorld = rotation @ ca.vertcat(0.0, 0.0, thrust) + fExtW
     quatDot = 0.5 * quatMul(baseQuat, ca.vertcat(0.0, angularVelocity))
     inertiaTorque = ca.vertcat(
         angularVelocity[1] * inertia[2] * angularVelocity[2]
@@ -162,66 +188,109 @@ def buildOcp():
         - angularVelocity[1] * inertia[0] * angularVelocity[0],
     )
     gravityBody = rotation.T @ ca.DM([0.0, 0.0, -9.81])
-    tauGravity = ca.cross(ca.DM(comOffset), mass * gravityBody)
-    omegaDot = (torque + tauExt + tauGravity - inertiaTorque) / ca.DM(inertia)
+    tauGravity = ca.cross(comParam, massParam * gravityBody)
+    omegaDot = (
+        torque + tauExt + tauGravity - inertiaTorque) / ca.DM(inertia)
+    jointAcceleration = (
+        kpJoint * (jointCommand - joint - qBias)
+        - kdJoint * jointVelocity)
 
     xDot = ca.vertcat(
         velocity,
-        forceWorld / mass + ca.DM(GRAVITY),
+        forceWorld / massParam + ca.DM(GRAVITY),
         quatDot,
         omegaDot,
-        (jointCommand - joint - qBias) * 12.0,
+        jointVelocity,
+        jointAcceleration,
     )
 
     model.x = x
     model.u = u
     model.p = parameter
-    model.xdot = ca.MX.sym("x_dot", 17)
+    model.xdot = ca.MX.sym("x_dot", 21)
     model.f_expl_expr = xDot
     model.f_impl_expr = model.xdot - xDot
     model.name = "uam_mpc_underactuated"
 
-    eePosition, eeQuat = armForwardKinematics(basePosition, baseQuat, joint)
-    eeQuatNorm = ca.sqrt(
-        eeQuat[0] ** 2 + eeQuat[1] ** 2 + eeQuat[2] ** 2 + eeQuat[3] ** 2)
+    eePosition, eeQuat = armForwardKinematics(
+        basePosition, baseQuatUnit, joint)
+    eeQuatNorm = ca.fmax(
+        ca.sqrt(eeQuat[0] ** 2 + eeQuat[1] ** 2
+                + eeQuat[2] ** 2 + eeQuat[3] ** 2),
+        1e-6)
     eeQuatNormalized = eeQuat / eeQuatNorm
+    eeJacobian = ca.jacobian(eePosition, x)[:, 13:17]
+    eeVelocity = ca.mtimes(eeJacobian, jointVelocity)
     quatError = quatMul(quatConj(eeQuatNormalized), eeQuatRef)
     quatSign = ca.if_else(quatError[0] < 0, -1.0, 1.0)
     quatError = quatSign * quatError
     eeRotationError = quatError[1:4]
 
-    baseYaw = quatToRpy(baseQuat)[2]
+    baseYaw = quatToRpy(baseQuatUnit)[2]
     yawError = wrapAngle(baseYaw - yawRef)
-    baseTilt = ca.vertcat(baseQuat[1], baseQuat[2])
+    baseTilt = ca.vertcat(baseQuatUnit[1], baseQuatUnit[2])
 
     eePositionError = eePosition - eePosRef
+    eeVelocityError = eeVelocity - eeVelRef
+    # Soft base feedforward anchor; base velocity and yaw rate are damped to zero.
     basePositionError = basePosition - basePosRef
     deltaU = u - uPrev
-    terminalArmError = joint - armRef
+
+    # Soft posture prior with a deadband so extreme grasp poses remain reachable.
+    postureDeadband = 0.2
+    jointLimitMargin = 0.15
+    armMin = np.array([-0.5 * PI, -2.6, -2.6, -2.6])
+    armMax = np.array([0.5 * PI, 2.6, 2.6, 2.6])
+    jointPostureError = ca.vertcat(*[
+        smoothRelu(joint[i] - armRef[i] - postureDeadband)
+        + smoothRelu(armRef[i] - joint[i] - postureDeadband)
+        for i in range(4)
+    ])
+    jointLimitError = ca.vertcat(*[
+        smoothRelu(joint[i] - (armMax[i] - jointLimitMargin))
+        + smoothRelu((armMin[i] + jointLimitMargin) - joint[i])
+        for i in range(4)
+    ])
+
+    # First-order ESDF clearance, linearised at the base/EE reference.
+    baseDistance = esdfBase[0] + ca.dot(
+        esdfBase[1:4], basePosition - basePosRef)
+    eeDistance = esdfEe[0] + ca.dot(
+        esdfEe[1:4], eePosition - eePosRef)
+    baseAvoidError = smoothHinge(clearance[0] - baseDistance)
+    eeAvoidError = smoothHinge(clearance[0] - eeDistance)
 
     costY = ca.vertcat(
         eePositionError,
         eeRotationError,
+        eeVelocityError,
         velocity,
         yawError,
         angularVelocity,
-        joint,
+        jointPostureError,
+        jointVelocity,
         basePositionError,
         baseTilt,
         u,
         deltaU,
-        terminalArmError,
+        jointLimitError,
+        baseAvoidError,
+        eeAvoidError,
     )
     costYe = ca.vertcat(
         eePositionError,
         eeRotationError,
+        eeVelocityError,
         velocity,
         yawError,
         angularVelocity,
-        joint,
+        jointPostureError,
+        jointVelocity,
         basePositionError,
         baseTilt,
-        terminalArmError,
+        jointLimitError,
+        baseAvoidError,
+        eeAvoidError,
     )
 
     model.cost_y_expr = costY
@@ -244,24 +313,29 @@ def buildOcp():
 
     qPosition = np.full(3, 300.0)
     qRotation = np.full(3, 60.0)
+    qEEVelocity = np.full(3, 50.0)
     qVelocity = np.full(3, 10.0)
-    qYaw = np.full(1, 20.0)
-    qAngularVelocity = np.full(3, 5.0)
-    qJoint = np.full(4, 10.0)
-    qBasePosition = np.full(3, 500.0)
-    qBaseTilt = np.full(2, 2.0)
+    qYaw = np.full(1, 2.0)
+    qAngularVelocity = np.full(3, 8.0)
+    qJoint = np.full(4, 2.0)
+    qJointVelocity = np.full(4, 2.0)
+    qBasePosition = np.full(3, 30.0)
+    qBaseTilt = np.full(2, 10.0)
     rControl = np.array([0.1, 0.1, 0.1, 0.1, 0.0, 0.0, 0.0, 0.0])
-    rDelta = np.array([0.5, 0.5, 0.5, 0.5, 2.0, 2.0, 2.0, 2.0])
-    qTerminalArm = np.full(4, 1.0)
+    rDelta = np.array([0.2, 0.2, 0.2, 0.2, 0.5, 0.5, 0.5, 0.5])
+    qJointLimitMargin = np.full(4, 100.0)
+    qAvoid = np.full(2, 100.0)
 
     W = np.diag(np.concatenate([
-        qPosition, qRotation, qVelocity, qYaw, qAngularVelocity,
-        qJoint, qBasePosition, qBaseTilt, rControl, rDelta, qTerminalArm,
+        qPosition, qRotation, qEEVelocity, qVelocity, qYaw,
+        qAngularVelocity, qJoint, qJointVelocity, qBasePosition,
+        qBaseTilt, rControl, rDelta, qJointLimitMargin, qAvoid,
     ]))
     We = np.diag(np.concatenate([
-        10.0 * qPosition, 10.0 * qRotation, 10.0 * qVelocity,
-        10.0 * qYaw, 10.0 * qAngularVelocity, qJoint,
-        10.0 * qBasePosition, 10.0 * qBaseTilt, qTerminalArm,
+        10.0 * qPosition, 10.0 * qRotation, 10.0 * qEEVelocity,
+        10.0 * qVelocity, 10.0 * qYaw, 10.0 * qAngularVelocity,
+        qJoint, qJointVelocity, 10.0 * qBasePosition,
+        10.0 * qBaseTilt, qJointLimitMargin, 10.0 * qAvoid,
     ]))
     ocp.cost.W = W
     ocp.cost.W_e = We
@@ -280,13 +354,17 @@ def buildOcp():
     angularVelocityMax = np.array([2.0, 2.0, 2.0])
     jointStateMin = np.array([-PI, -2.0 * PI, -2.0 * PI, -2.0 * PI])
     jointStateMax = np.array([PI, 2.0 * PI, 2.0 * PI, 2.0 * PI])
+    jointVelocityMin = np.array([-3.0, -3.0, -3.0, -3.0])
+    jointVelocityMax = np.array([3.0, 3.0, 3.0, 3.0])
     jointControlMin = np.array([-0.5 * PI, -2.6, -2.6, -2.6])
     jointControlMax = np.array([0.5 * PI, 2.6, 2.6, 2.6])
 
     xMin = np.concatenate([
-        positionMin, velocityMin, quatMin, angularVelocityMin, jointStateMin])
+        positionMin, velocityMin, quatMin, angularVelocityMin,
+        jointStateMin, jointVelocityMin])
     xMax = np.concatenate([
-        positionMax, velocityMax, quatMax, angularVelocityMax, jointStateMax])
+        positionMax, velocityMax, quatMax, angularVelocityMax,
+        jointStateMax, jointVelocityMax])
     thrustMin = np.array([0.0])
     thrustMax = np.array([maxThrust])
     torqueMin = np.array([-maxTorque, -maxTorque, -maxTorque])
@@ -296,19 +374,37 @@ def buildOcp():
 
     ocp.constraints.lbx = xMin
     ocp.constraints.ubx = xMax
-    ocp.constraints.idxbx = np.arange(17)
+    ocp.constraints.idxbx = np.arange(21)
     ocp.constraints.lbu = uMin
     ocp.constraints.ubu = uMax
     ocp.constraints.idxbu = np.arange(8)
-    ocp.constraints.x0 = np.zeros(17)
+    ocp.constraints.x0 = np.zeros(21)
 
-    tiltExpression = (1.0 - 2.0 * (baseQuat[1] ** 2 + baseQuat[2] ** 2)) - np.cos(maxTilt)
-    model.con_h_expr = tiltExpression
-    model.con_h_expr_e = tiltExpression
-    ocp.constraints.lh = np.array([0.0])
-    ocp.constraints.uh = np.array([1e9])
-    ocp.constraints.lh_e = np.array([0.0])
-    ocp.constraints.uh_e = np.array([1e9])
+    tiltExpression = (
+        1.0 - 2.0 * (baseQuatUnit[1] ** 2 + baseQuatUnit[2] ** 2)) - np.cos(maxTilt)
+    clearanceExpression = ca.vertcat(
+        baseDistance - clearance[0],
+        eeDistance - clearance[0],
+    )
+    model.con_h_expr = ca.vertcat(tiltExpression, clearanceExpression)
+    model.con_h_expr_e = ca.vertcat(tiltExpression, clearanceExpression)
+    ocp.constraints.lh = np.array([0.0, 0.0, 0.0])
+    ocp.constraints.uh = np.array([1e9, 1e9, 1e9])
+    ocp.constraints.lh_e = np.array([0.0, 0.0, 0.0])
+    ocp.constraints.uh_e = np.array([1e9, 1e9, 1e9])
+    # Soft clearance constraints: the QP stays feasible when the current state or
+    # reference already violates the margin; slack penalties keep them near-hard.
+    avoidSlackPenalty = 1e4
+    ocp.constraints.idxsh = np.array([1, 2])
+    ocp.cost.Zl = avoidSlackPenalty * np.ones(2)
+    ocp.cost.Zu = avoidSlackPenalty * np.ones(2)
+    ocp.cost.zl = np.zeros(2)
+    ocp.cost.zu = np.zeros(2)
+    ocp.constraints.idxsh_e = np.array([1, 2])
+    ocp.cost.Zl_e = avoidSlackPenalty * np.ones(2)
+    ocp.cost.Zu_e = avoidSlackPenalty * np.ones(2)
+    ocp.cost.zl_e = np.zeros(2)
+    ocp.cost.zu_e = np.zeros(2)
 
     ocp.solver_options.qp_solver = "PARTIAL_CONDENSING_HPIPM"
     ocp.solver_options.hessian_approx = "GAUSS_NEWTON"

@@ -2,7 +2,9 @@
 
 #include <base/iarc.h>
 #include <grasp/control/attitudecontroller.h>
-#include <grasp/control/referencebuilder.h>
+#include <grasp/control/graspgoalbuilder.h>
+#include <grasp/control/mpcreferenceadapter.h>
+#include <grasp/core/obstaclefield.h>
 #include <grasp/mission/mocktasktrajectory.h>
 #include <grasp/mission/tasktrajectory.h>
 #include <grasp/mpc/eemodel.h>
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace arc {
 
@@ -41,6 +44,7 @@ struct GraspControllerConfig {
     double attitudeIntegralLimit{2.0};
     Vec3d torqueBias{0.0, 0.0, 0.0};
     Vec4d jointBias{Vec4d::Zero()};
+    Vec3d comOffset{-0.0144, 0.0, -0.0438};
     double preGraspOffset{0.12};
     double alignPositionTolerance{0.015};
     double alignRotationTolerance{0.035};
@@ -49,12 +53,16 @@ struct GraspControllerConfig {
     double alignVerticalTolerance{0.02};
     double approachVerticalTolerance{1.0};
     double jointSpeedScale{1.0};
-    double baseStationSlew{0.2};
-    double referenceLinearSpeed{0.25};
-    double referenceAngularSpeed{0.5};
+    double latchTargetFollowRate{0.1};
     bool lockTargetYaw{false};
     double maxTargetAge{0.15};
     double baseFilterTau{0.0};
+    bool obstacleAvoidanceEnabled{false};
+    double avoidanceClearance{0.35};
+    double avoidanceBand{1.5};
+    double avoidanceReplanMargin{0.25};
+    double avoidanceBaseOffsetLimit{0.3};
+    double avoidanceExclusionRadius{0.35};
     MockTaskTrajectoryParams taskTrajectory;
 };
 
@@ -63,15 +71,25 @@ public:
     explicit GraspController(const GraspControllerConfig& config = GraspControllerConfig())
         : config_(config)
         , kinematics_(config.grasp)
-        , referenceBuilder_(referenceParams_(config), config.grasp)
+        , goalBuilder_(goalBuilderParams_(config), config.grasp)
         , taskBuilder_(config.taskTrajectory)
+        , referenceAdapter_(config.grasp)
         , tracker_(config.tracker)
     {
+        esdfSampler_.setBand(config_.avoidanceBand);
         if (config_.mpcBackend == MpcBackendKind::UnderAct) {
             mpc_ = std::make_unique<UnderAct>(config_.underact);
         } else {
             mpc_ = std::make_unique<FullyAct>(config_.fullyAct);
         }
+    }
+
+    void setObstacleField(const ObstacleField* field) {
+        esdfSampler_.setField(field);
+    }
+
+    void setAvoidanceEnabled(bool enabled) {
+        config_.obstacleAvoidanceEnabled = enabled;
     }
 
     bool initialize() {
@@ -84,10 +102,7 @@ public:
         filteredBaseTarget_ = GraspTarget();
         baseTargetValid_ = false;
         baseFilterInitialized_ = false;
-        referenceBuilder_.reset();
         hasCommittedTarget_ = false;
-        hasCommittedYaw_ = false;
-        committedYaw_ = 0.0;
         holdActive_ = false;
         holdEe_ = EeState();
         holdJoint_.setZero();
@@ -108,10 +123,17 @@ public:
         hasJointRamp_ = false;
         lastDebugTime_ = -1.0;
         lastJointDebugTime_ = -1.0;
-        lastStationDebug_ = -1.0;
         lastConvergedDebug_ = -1000.0;
         preSolveMs_ = 0.0;
         updateMs_ = 0.0;
+        lastSequence_ = MpcReferenceSequence{};
+        hasLastSequence_ = false;
+        disturbance_ = WrenchEstimate();
+        esdfSampler_.clearExclusion();
+        minClearance_ = std::numeric_limits<double>::infinity();
+        minHorizonClearance_ = std::numeric_limits<double>::infinity();
+        clearanceValid_ = false;
+        avoidanceReplanRequested_ = false;
         if (mpc_) {
             mpc_->reset();
         }
@@ -167,20 +189,32 @@ public:
         reference.eePosition = ee.position;
         reference.eeOrientation = ee.orientation;
         reference.joint = state.jointPosition;
+        reference.basePosition = state.position;
+        reference.baseVelocity = state.velocity;
         reference.baseYaw = misc::rpyFromQuaternion(state.orientation)[2];
+        reference.baseYawRate = 0.0;
         double modelMass = config_.mass;
         Vec3d modelTauExt = Vec3d::Zero();
         modelParameters_(state, modelMass, modelTauExt);
         mpc_->setMeasuredDt(dt);
         mpc_->setModelParameters(modelMass, modelTauExt, config_.jointBias);
+        mpc_->setVehicleParameters(modelMass, config_.comOffset);
+        mpc_->setDisturbanceEstimate(disturbance_);
+        MpcReferenceSequence sequence;
+        sequence.fill(reference);
+        applyAvoidance_(sequence, state, ee);
         UamCommand command;
-        return mpc_->warmUp(state, reference, state.position, command);
+        return mpc_->warmUp(state, sequence[0], command);
     }
 
     void setPayload(double mass, const Vec3d& comBody) {
         payloadMass_ = std::max(0.0, mass);
         payloadComBody_ = comBody;
         payloadAttached_ = true;
+    }
+
+    void setDisturbanceEstimate(const WrenchEstimate& estimate) {
+        disturbance_ = estimate;
     }
 
     void clearPayload() {
@@ -258,6 +292,23 @@ public:
             || phase == GraspState::RETREAT;
 
         if (latchTarget && hasCommittedTarget_) {
+            if (phase == GraspState::CLOSE && dt > 0.0) {
+                GraspTarget measured;
+                if (tracker_.predicted(now, measured) && measured.valid) {
+                    const Vec3d delta =
+                        measured.pose.translation()
+                        - committedTarget_.pose.translation();
+                    const double maxStep =
+                        std::max(0.0, config_.latchTargetFollowRate) * dt;
+                    if (delta.norm() <= maxStep) {
+                        committedTarget_.pose.translation() =
+                            measured.pose.translation();
+                    } else if (maxStep > 0.0) {
+                        committedTarget_.pose.translation() +=
+                            delta.normalized() * maxStep;
+                    }
+                }
+            }
             target = committedTarget_;
             tracked = true;
         } else if (targetFrame_ == TargetFrame::BASE) {
@@ -294,52 +345,45 @@ public:
             hasCommittedTarget_ = true;
         }
         const GraspTarget& activeTarget = hasCommittedTarget_ ? committedTarget_ : target;
-        if (!hasCommittedYaw_) {
-            committedYaw_ = misc::rpyFromQuaternion(state.orientation)[2];
-            hasCommittedYaw_ = true;
-        }
         const auto updateStart = std::chrono::steady_clock::now();
 
         const EeState ee = kinematics_.forwardKinematics(state, false);
-        const Eigen::Isometry3d desired = referenceBuilder_.desiredEePose(
-            activeTarget, preGrasp, eeOffset, committedYaw_);
+        const EeState toolNow = kinematics_.forwardKinematics(state, true);
+        const double baseYawNow = misc::rpyFromQuaternion(
+            state.orientation)[2];
+        const Vec3d worldAngularVelocity =
+            state.orientation * state.angularVelocity;
 
-        if (!referenceBuilder_.updateStation(
-                activeTarget, preGrasp, committedYaw_, state.position, dt, eeOffset)) {
-            if (now - lastStationDebug_ > 0.5) {
-                lastStationDebug_ = now;
-                std::fprintf(stderr,
-                    "STATION_INVALID target=(%.3f,%.3f,%.3f) tool=(%.3f,%.3f,%.3f)\n",
-                    activeTarget.pose.translation().x(),
-                    activeTarget.pose.translation().y(),
-                    activeTarget.pose.translation().z(),
-                    desired.translation().x(), desired.translation().y(),
-                    desired.translation().z());
-            }
+        GraspGoal goal;
+        if (!goalBuilder_.buildGoal(
+                activeTarget, preGrasp, eeOffset, baseYawNow, goal)) {
             command = hoverCommand(state, dt);
             command.gripper = gripperCommand;
             return false;
         }
 
-        if (!referenceBuilder_.hasEeReference()) {
-            referenceBuilder_.build(activeTarget, preGrasp, eeOffset, dt);
-        }
+        const Eigen::Isometry3d desired = goalBuilder_.desiredEePose(
+            activeTarget, preGrasp, eeOffset, baseYawNow);
 
-        const Eigen::Isometry3d goalToolPose = referenceBuilder_.desiredToolPose(
-            activeTarget, preGrasp, eeOffset, committedYaw_);
-        const Vec3d goalToolVelocity = activeTarget.linearVelocity;
-        const TaskTrajectory trajectory = taskBuilder_.build(
-            referenceBuilder_.toolReference(),
-            referenceBuilder_.orientationReference(),
-            referenceBuilder_.toolVelocity(),
-            goalToolPose,
-            goalToolVelocity,
-            activeTarget,
-            phase,
-            mpc_->nodeTimes());
-        MpcReferenceSequence sequence = referenceBuilder_.buildSequence(trajectory, dt);
+        TaskTrajectoryInput input;
+        input.startToolPosition = toolNow.position;
+        input.startToolOrientation = toolNow.orientation;
+        input.startToolVelocity = toolVelocity_(state, toolNow);
+        input.startBasePosition = state.position;
+        input.startBaseVelocity = state.velocity;
+        input.startBaseYaw = baseYawNow;
+        input.startBaseYawRate = worldAngularVelocity.z();
+        input.goal = goal;
+        input.phase = phase;
+        input.nodeTimes = mpc_->nodeTimes();
+        const TaskTrajectory trajectory = taskBuilder_.build(input);
+        MpcReferenceSequence sequence =
+            referenceAdapter_.buildSequence(trajectory, config_.grasp.defaultJoint);
+        esdfSampler_.setExclusion(
+            activeTarget.pose.translation(), config_.avoidanceExclusionRadius);
+        applyAvoidance_(sequence, state, ee);
         const MpcReference& reference = sequence[0];
-        const Vec3d basePositionReference = referenceBuilder_.station();
+        const Vec3d basePositionReference = reference.basePosition;
 
         if (now - lastDebugTime_ > 0.5) {
             lastDebugTime_ = now;
@@ -351,7 +395,7 @@ public:
                 Eigen::Quaterniond(desired.linear()))[2];
             const EeState eeTool = kinematics_.forwardKinematics(state, true);
             std::fprintf(stderr,
-                "DESIRED t=%.3f pre=%d desired=(%.3f,%.3f,%.3f) z=(%.2f,%.2f,%.2f) ref=(%.3f,%.3f,%.3f) actual=(%.3f,%.3f,%.3f) err=%.3f refJump=%.3f station=(%.3f,%.3f,%.3f) baseActual=(%.3f,%.3f,%.3f) yaw=(%.2f,%.2f,%.2f) jointRef=(%.2f,%.2f,%.2f,%.2f) jointActual=(%.2f,%.2f,%.2f,%.2f) tipNow=(%.3f,%.3f,%.3f) baseQ=(%.3f,%.3f,%.3f,%.3f)\n",
+                "DESIRED t=%.3f pre=%d desired=(%.3f,%.3f,%.3f) z=(%.2f,%.2f,%.2f) ref=(%.3f,%.3f,%.3f) actual=(%.3f,%.3f,%.3f) err=%.3f refJump=%.3f baseRef=(%.3f,%.3f,%.3f) baseActual=(%.3f,%.3f,%.3f) yaw=(%.2f,%.2f,%.2f) jointRef=(%.2f,%.2f,%.2f,%.2f) jointActual=(%.2f,%.2f,%.2f,%.2f) tipNow=(%.3f,%.3f,%.3f) baseQ=(%.3f,%.3f,%.3f,%.3f)\n",
                 now,
                 preGrasp ? 1 : 0,
                 desired.translation().x(), desired.translation().y(), desired.translation().z(),
@@ -369,9 +413,9 @@ public:
                 eeTool.position.x(), eeTool.position.y(), eeTool.position.z(),
                 state.orientation.w(), state.orientation.x(),
                 state.orientation.y(), state.orientation.z());
-            const ToolWaypoint& first = trajectory.waypoints[0];
-            const ToolWaypoint& middle = trajectory.waypoints[kMpcHorizon / 2];
-            const ToolWaypoint& last = trajectory.waypoints[kMpcHorizon];
+            const ToolWaypoint& first = trajectory.toolWaypoints[0];
+            const ToolWaypoint& middle = trajectory.toolWaypoints[kMpcHorizon / 2];
+            const ToolWaypoint& last = trajectory.toolWaypoints[kMpcHorizon];
             std::fprintf(stderr,
                 "REF_SEQ phase=%d count=%d first=(%.3f,%.3f,%.3f) "
                 "mid=(%.3f,%.3f,%.3f) last=(%.3f,%.3f,%.3f) "
@@ -395,11 +439,13 @@ public:
             mpc_->setMeasuredDt(dt);
             mpc_->setModelParameters(
                 modelMass, modelTauExt, config_.jointBias);
+            mpc_->setVehicleParameters(modelMass, config_.comOffset);
+            mpc_->setDisturbanceEstimate(disturbance_);
         }
 
         preSolveMs_ = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - updateStart).count();
-        if (mpc_ == nullptr || !mpc_->solve(state, sequence, basePositionReference, command)) {
+        if (mpc_ == nullptr || !mpc_->solve(state, sequence, command)) {
             std::fprintf(stderr,
                 "MPC_FAIL status=%d time=%.2f eeRef=(%.3f,%.3f,%.3f) "
                 "eeQuat=(%.3f,%.3f,%.3f,%.3f) jointRef=(%.3f,%.3f,%.3f,%.3f) "
@@ -431,6 +477,8 @@ public:
         hasLastGood_ = true;
         hasHoverReference_ = false;
         holdActive_ = false;
+        lastSequence_ = sequence;
+        hasLastSequence_ = true;
         shapeCommand_(state, dt, command);
         command.gripper = gripperCommand;
         if (now - lastJointDebugTime_ > 0.5) {
@@ -461,17 +509,28 @@ public:
             holdYaw_ = misc::rpyFromQuaternion(state.orientation)[2];
             holdActive_ = true;
         }
+        esdfSampler_.setExclusion(
+            holdEe_.position, config_.avoidanceExclusionRadius);
         MpcReference reference;
         reference.eePosition = holdEe_.position;
         reference.eeOrientation = holdEe_.orientation;
         reference.joint = holdJoint_;
+        reference.basePosition = holdBase_;
+        reference.baseVelocity.setZero();
         reference.baseYaw = holdYaw_;
+        reference.baseYawRate = 0.0;
         double modelMass = config_.mass;
         Vec3d modelTauExt = Vec3d::Zero();
         modelParameters_(state, modelMass, modelTauExt);
         mpc_->setMeasuredDt(dt);
         mpc_->setModelParameters(modelMass, modelTauExt, config_.jointBias);
-        const bool solved = mpc_->solve(state, reference, holdBase_, command);
+        mpc_->setVehicleParameters(modelMass, config_.comOffset);
+        mpc_->setDisturbanceEstimate(disturbance_);
+        MpcReferenceSequence sequence;
+        sequence.fill(reference);
+        const EeState ee = kinematics_.forwardKinematics(state, false);
+        applyAvoidance_(sequence, state, ee);
+        const bool solved = mpc_->solve(state, sequence, command);
         if (solved) {
             shapeCommand_(state, dt, command);
             command.gripper = gripper;
@@ -488,14 +547,12 @@ public:
             ? baseToWorldTarget_(target, state, lastUpdateNow_) : target;
         const GraspTarget& activeTarget =
             (!preGrasp && hasCommittedTarget_) ? committedTarget_ : worldTarget;
-        const double baseYawNow = hasCommittedYaw_
-            ? committedYaw_ : misc::rpyFromQuaternion(state.orientation)[2];
-        const double referenceYaw = referenceBuilder_.hasStation()
-            ? referenceBuilder_.stationYaw() : baseYawNow;
-        const Eigen::Isometry3d desiredTool = referenceBuilder_.desiredToolPose(
-            activeTarget, preGrasp, Vec3d::Zero(), referenceYaw);
-        const Eigen::Isometry3d desired = referenceBuilder_.desiredEePose(
-            activeTarget, preGrasp, Vec3d::Zero(), referenceYaw);
+        const double baseYawNow = misc::rpyFromQuaternion(
+            state.orientation)[2];
+        const Eigen::Isometry3d desiredTool = goalBuilder_.desiredToolPose(
+            activeTarget, preGrasp, Vec3d::Zero(), baseYawNow);
+        const Eigen::Isometry3d desired = goalBuilder_.desiredEePose(
+            activeTarget, preGrasp, Vec3d::Zero(), baseYawNow);
 
         Vec3d tipNow = ee.position
             + ee.orientation.toRotationMatrix() * config_.grasp.toolOffset;
@@ -513,17 +570,38 @@ public:
             ? config_.approachRotationTolerance : config_.alignRotationTolerance;
         const double verticalTolerance = preGrasp
             ? config_.approachVerticalTolerance : config_.alignVerticalTolerance;
+        const bool currentReached = positionError <= positionTolerance
+            && verticalError <= verticalTolerance
+            && rotationErrorValue <= rotationTolerance;
+        bool predictedReached = false;
+        if (hasLastSequence_) {
+            const int stage = std::min(5, kMpcHorizon);
+            const MpcReference& future = lastSequence_[stage];
+            const Vec3d futureTip = future.eePosition
+                + future.eeOrientation.toRotationMatrix() * config_.grasp.toolOffset;
+            const double futureHorizontal = std::hypot(
+                futureTip.x() - desiredTip.x(), futureTip.y() - desiredTip.y());
+            const double futureVertical = std::abs(futureTip.z() - desiredTip.z());
+            const double futurePosition = preGrasp
+                ? (futureTip - desiredTip).norm() : futureHorizontal;
+            const double futureRotation = misc::rotationError(
+                desired.linear(), future.eeOrientation.toRotationMatrix()).norm();
+            predictedReached = futurePosition <= positionTolerance
+                && futureVertical <= verticalTolerance
+                && futureRotation <= rotationTolerance;
+        }
+        const bool currentNearby = positionError <= 3.0 * positionTolerance
+            && verticalError <= 3.0 * verticalTolerance
+            && rotationErrorValue <= 3.0 * rotationTolerance;
         if (lastUpdateNow_ - lastConvergedDebug_ > 0.5) {
             lastConvergedDebug_ = lastUpdateNow_;
             std::fprintf(stderr,
-                "CONVERGED pos=%.3f vert=%.3f rot=%.3f tol=(%.3f,%.3f,%.3f) ok=%d"
+                "CONVERGED pos=%.3f vert=%.3f rot=%.3f tol=(%.3f,%.3f,%.3f) ok=%d pred=%d"
                 " frame=%d target=(%.3f,%.3f,%.3f) world=(%.3f,%.3f,%.3f)"
                 " tip=(%.3f,%.3f,%.3f) desiredTip=(%.3f,%.3f,%.3f)\n",
                 positionError, verticalError, rotationErrorValue,
                 positionTolerance, verticalTolerance, rotationTolerance,
-                (positionError <= positionTolerance
-                    && verticalError <= verticalTolerance
-                    && rotationErrorValue <= rotationTolerance) ? 1 : 0,
+                currentReached ? 1 : 0, predictedReached ? 1 : 0,
                 static_cast<int>(targetFrame_),
                 target.pose.translation().x(), target.pose.translation().y(),
                 target.pose.translation().z(),
@@ -532,9 +610,7 @@ public:
                 tipNow.x(), tipNow.y(), tipNow.z(),
                 desiredTip.x(), desiredTip.y(), desiredTip.z());
         }
-        return positionError <= positionTolerance
-            && verticalError <= verticalTolerance
-            && rotationErrorValue <= rotationTolerance;
+        return currentReached || (predictedReached && currentNearby);
     }
 
     UamCommand hoverCommand(
@@ -666,20 +742,38 @@ public:
         return kinematics_;
     }
 
-    const ReferenceBuilder& referenceBuilder() const {
-        return referenceBuilder_;
+    const GraspGoalBuilder& goalBuilder() const {
+        return goalBuilder_;
+    }
+
+    const MpcReferenceSequence& lastSequence() const {
+        return lastSequence_;
+    }
+
+    double minClearance() const {
+        return minClearance_;
+    }
+
+    double minHorizonClearance() const {
+        return minHorizonClearance_;
+    }
+
+    bool clearanceValid() const {
+        return clearanceValid_;
+    }
+
+    bool avoidanceReplanRequested() const {
+        return avoidanceReplanRequested_;
     }
 
 private:
-    static ReferenceBuilderParams referenceParams_(const GraspControllerConfig& config) {
-        ReferenceBuilderParams params;
+    static GraspGoalBuilderParams goalBuilderParams_(const GraspControllerConfig& config) {
+        GraspGoalBuilderParams params;
         params.graspOffset = config.graspOffset;
         params.minBaseHeight = config.minBaseHeight;
         params.preGraspOffset = config.preGraspOffset;
         params.lockTargetYaw = config.lockTargetYaw;
-        params.stationSlew = config.baseStationSlew;
-        params.maxLinearSpeed = config.referenceLinearSpeed;
-        params.maxAngularSpeed = config.referenceAngularSpeed;
+        params.graspReadyJoint = config.grasp.defaultJoint;
         return params;
     }
 
@@ -726,6 +820,116 @@ private:
         }
     }
 
+    Vec3d toolVelocity_(const UamState& state, const EeState& tool) const {
+        const Vec3d worldAngular = state.orientation * state.angularVelocity;
+        const Vec3d lever = tool.position - state.position;
+        const Eigen::Matrix<double, 6, 4> jacobian = kinematics_.jacobian(
+            state, true);
+        return state.velocity + worldAngular.cross(lever)
+            + jacobian.block<3, 4>(0, 0) * state.jointVelocity;
+    }
+
+    void applyAvoidance_(
+        MpcReferenceSequence& sequence,
+        const UamState& state,
+        const EeState& ee
+    ) {
+        const Vec4d freeLinearization(config_.avoidanceBand, 0.0, 0.0, 0.0);
+        minClearance_ = std::numeric_limits<double>::infinity();
+        minHorizonClearance_ = std::numeric_limits<double>::infinity();
+        clearanceValid_ = false;
+        avoidanceReplanRequested_ = false;
+        if (!config_.obstacleAvoidanceEnabled || !esdfSampler_.enabled()) {
+            for (auto& reference : sequence) {
+                reference.baseEsdf = freeLinearization;
+                reference.eeEsdf = freeLinearization;
+                reference.avoidanceClearance = 0.0;
+            }
+            return;
+        }
+
+        const double clearance = std::max(0.0, config_.avoidanceClearance);
+        const double replanClearance = std::min(
+            config_.avoidanceBand,
+            clearance + std::max(0.0, config_.avoidanceReplanMargin));
+        const double maxOffset = std::max(0.0, config_.avoidanceBaseOffsetLimit);
+        const double maxStageStep = maxOffset > 0.0 ? maxOffset / 8.0 : 0.0;
+        Vec3d previousShift = Vec3d::Zero();
+        for (int i = 0; i <= kMpcHorizon; ++ i) {
+            MpcReference& reference = sequence[i];
+            Vec4d baseLinearization;
+            Vec4d eeLinearization;
+            double baseDistance = 0.0;
+            double eeDistance = 0.0;
+            const bool baseValid = esdfSampler_.sample(
+                reference.basePosition, baseLinearization, baseDistance);
+            const bool eeValid = esdfSampler_.sample(
+                reference.eePosition, eeLinearization, eeDistance);
+            if (baseValid) {
+                minHorizonClearance_ = std::min(
+                    minHorizonClearance_, baseDistance);
+                if (baseDistance < replanClearance) {
+                    avoidanceReplanRequested_ = true;
+                }
+                Vec3d shift = previousShift;
+                const Vec3d gradient(
+                    baseLinearization[1], baseLinearization[2], baseLinearization[3]);
+                if (baseDistance < clearance && gradient.norm() > 1e-3
+                    && maxOffset > 0.0) {
+                    const Vec3d desired = gradient.normalized()
+                        * std::min(clearance - baseDistance, maxOffset);
+                    Vec3d delta = desired - shift;
+                    if (delta.norm() > maxStageStep) {
+                        delta = delta.normalized() * maxStageStep;
+                    }
+                    shift += delta;
+                    if (shift.norm() > maxOffset) {
+                        shift = shift.normalized() * maxOffset;
+                    }
+                }
+                if (maxOffset > 0.0 && shift.norm() > 1e-6) {
+                    Vec3d candidate = reference.basePosition + shift;
+                    candidate.z() = std::max(candidate.z(), config_.minBaseHeight);
+                    Vec4d candidateLinearization;
+                    double candidateDistance = 0.0;
+                    if (esdfSampler_.sample(
+                            candidate, candidateLinearization, candidateDistance)
+                        && candidateDistance > baseDistance + 1e-3) {
+                        reference.basePosition = candidate;
+                        baseLinearization = candidateLinearization;
+                        baseDistance = candidateDistance;
+                    } else {
+                        shift = previousShift;
+                    }
+                }
+                previousShift = shift;
+            }
+            if (eeValid) {
+                minHorizonClearance_ = std::min(
+                    minHorizonClearance_, eeDistance);
+                if (eeDistance < replanClearance) {
+                    avoidanceReplanRequested_ = true;
+                }
+            }
+            reference.baseEsdf = baseValid
+                ? baseLinearization : freeLinearization;
+            reference.eeEsdf = eeValid
+                ? eeLinearization : freeLinearization;
+            reference.avoidanceClearance = clearance;
+        }
+
+        Vec4d linearization;
+        double distance = 0.0;
+        if (esdfSampler_.sample(state.position, linearization, distance)) {
+            minClearance_ = std::min(minClearance_, distance);
+            clearanceValid_ = true;
+        }
+        if (esdfSampler_.sample(ee.position, linearization, distance)) {
+            minClearance_ = std::min(minClearance_, distance);
+            clearanceValid_ = true;
+        }
+    }
+
     void shapeCommand_(const UamState& state, double dt, UamCommand& command) {
         const double dtSafe = std::max(dt, 0.0);
         if (config_.mpcBackend != MpcBackendKind::UnderAct) {
@@ -752,9 +956,11 @@ private:
 
     GraspControllerConfig config_;
     UamKinematics kinematics_;
-    ReferenceBuilder referenceBuilder_;
+    GraspGoalBuilder goalBuilder_;
     MockTaskTrajectoryBuilder taskBuilder_;
+    MpcReferenceAdapter referenceAdapter_;
     TargetTracker tracker_;
+    EsdfSampler esdfSampler_;
     std::unique_ptr<MpcBackend> mpc_;
     bool holdActive_{false};
     EeState holdEe_;
@@ -775,22 +981,26 @@ private:
     GraspTarget filteredBaseTarget_;
     bool baseTargetValid_{false};
     bool baseFilterInitialized_{false};
-    bool hasCommittedYaw_{false};
-    double committedYaw_{0.0};
     double lastUpdateNow_{-1.0};
     bool hasLastGood_{false};
     Vec3d lastGoodPosition_{Vec3d::Zero()};
     double lastDebugTime_{-1.0};
     double lastJointDebugTime_{-1.0};
-    double lastStationDebug_{-1.0};
     double preSolveMs_{0.0};
     double updateMs_{0.0};
     Vec4d jointRamp_{Vec4d::Zero()};
     bool hasJointRamp_{false};
+    mutable MpcReferenceSequence lastSequence_{};
+    mutable bool hasLastSequence_{false};
     mutable double lastConvergedDebug_{-1000.0};
     double payloadMass_{0.0};
     Vec3d payloadComBody_{Vec3d::Zero()};
     bool payloadAttached_{false};
+    WrenchEstimate disturbance_;
+    double minClearance_{std::numeric_limits<double>::infinity()};
+    double minHorizonClearance_{std::numeric_limits<double>::infinity()};
+    bool clearanceValid_{false};
+    bool avoidanceReplanRequested_{false};
 };
 
 } // arc

@@ -17,6 +17,8 @@ arc::MpcReference hoverReference(const arc::UamState& state, const arc::EeState&
     reference.eePosition = ee.position;
     reference.eeOrientation = ee.orientation;
     reference.joint = state.jointPosition;
+    reference.basePosition = state.position;
+    reference.baseVelocity = state.velocity;
     reference.baseYaw = 0.0;
     return reference;
 }
@@ -37,7 +39,7 @@ TEST(UnderactTest, HoverCommandIsFinite) {
     const arc::MpcReference reference = hoverReference(state, ee);
 
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
     EXPECT_EQ(mpc.lastStatus(), 0);
     EXPECT_EQ(command.backend, arc::MpcBackendKind::UnderAct);
     EXPECT_TRUE(std::isfinite(command.thrust));
@@ -47,6 +49,42 @@ TEST(UnderactTest, HoverCommandIsFinite) {
     EXPECT_LT(command.torque.norm(), 1.0);
     EXPECT_NEAR(command.orientation.norm(), 1.0, 1e-6);
     EXPECT_GT(mpc.solveTimeMs(), 0.0);
+}
+
+TEST(UnderactTest, ExternalForceChangesThrust) {
+    arc::UnderAct mpc;
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::UamKinematics kinematics;
+    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::MpcReference reference = hoverReference(state, ee);
+
+    arc::UamCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    const double nominalThrust = command.thrust;
+
+    arc::WrenchEstimate estimate;
+    estimate.valid = true;
+    estimate.forceWorld = arc::Vec3d(0.0, 0.0, 8.0);
+    mpc.setDisturbanceEstimate(estimate);
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_LT(command.thrust, nominalThrust - 2.0);
+
+    estimate.forceWorld = arc::Vec3d(0.0, 0.0, -8.0);
+    mpc.setDisturbanceEstimate(estimate);
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_GT(command.thrust, nominalThrust + 2.0);
+
+    mpc.setDisturbanceEstimate(arc::WrenchEstimate());
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_NEAR(command.thrust, nominalThrust, 2.0);
 }
 
 TEST(UnderactTest, TiltCommandRespectsLimits) {
@@ -66,7 +104,7 @@ TEST(UnderactTest, TiltCommandRespectsLimits) {
     reference.eePosition.x() += 0.1;
 
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
     EXPECT_GT(command.thrust, 0.0);
     EXPECT_LE(command.thrust, 92.0 + 1e-6);
     EXPECT_LE(std::abs(command.torque.x()), 10.0 + 1e-6);
@@ -92,7 +130,7 @@ TEST(UnderactTest, RepeatedSolveReusesTrajectory) {
 
     for (int iteration = 0; iteration < 120; ++ iteration) {
         arc::UamCommand command;
-        ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
+        ASSERT_TRUE(mpc.solve(state, reference, command));
         EXPECT_LT(mpc.solveTimeMs(), 50.0);
     }
 }
@@ -128,14 +166,14 @@ TEST(UnderactTest, WarmUpBuildsTrajectory) {
     EXPECT_TRUE(mpc.needsWarmUp());
 
     arc::UamCommand warmCommand;
-    ASSERT_TRUE(mpc.warmUp(state, reference, state.position, warmCommand));
+    ASSERT_TRUE(mpc.warmUp(state, reference, warmCommand));
     EXPECT_TRUE(mpc.hasTrajectory());
     EXPECT_FALSE(mpc.needsWarmUp());
 
     arc::MpcReference target = reference;
     target.eePosition.x() += 0.1;
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, target, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, target, command));
 }
 
 TEST(UnderactTest, StaleTrajectoryFallsBackToCold) {
@@ -154,9 +192,9 @@ TEST(UnderactTest, StaleTrajectoryFallsBackToCold) {
     const arc::MpcReference reference = hoverReference(state, ee);
 
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
-    ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
 }
 
 TEST(UnderactTest, SequenceSolveUsesNodeGrid) {
@@ -187,7 +225,7 @@ TEST(UnderactTest, SequenceSolveUsesNodeGrid) {
     sequence.fill(reference);
     sequence[arc::kMpcHorizon].baseVelocity = arc::Vec3d(0.1, 0.0, 0.0);
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, sequence, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, sequence, command));
     EXPECT_GT(command.thrust, 0.0);
     EXPECT_TRUE(command.joint.allFinite());
 }

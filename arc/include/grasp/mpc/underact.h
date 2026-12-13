@@ -4,48 +4,48 @@
 #include <grasp/core/graspdata.h>
 #include <base/misc.h>
 #include <grasp/mpc/mpcbackend.h>
-#include <acados_solver_ocp_uam_mpc_underactuated_290a4e05.h>
+#include <acados_solver_ocp_uam_mpc_underactuated_a41cb1ba.h>
 
 namespace arc {
 
 namespace uam_mpc_underactuated_generated {
 
-using SolverCapsule = ocp_uam_mpc_underactuated_290a4e05_solver_capsule;
+using SolverCapsule = ocp_uam_mpc_underactuated_a41cb1ba_solver_capsule;
 
-constexpr int NX = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NX;
-constexpr int NU = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NU;
-constexpr int NP = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NP;
-constexpr int NY = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NY;
-constexpr int NYE = OCP_UAM_MPC_UNDERACTUATED_290A4E05_NYN;
-constexpr int N = OCP_UAM_MPC_UNDERACTUATED_290A4E05_N;
+constexpr int NX = OCP_UAM_MPC_UNDERACTUATED_A41CB1BA_NX;
+constexpr int NU = OCP_UAM_MPC_UNDERACTUATED_A41CB1BA_NU;
+constexpr int NP = OCP_UAM_MPC_UNDERACTUATED_A41CB1BA_NP;
+constexpr int NY = OCP_UAM_MPC_UNDERACTUATED_A41CB1BA_NY;
+constexpr int NYE = OCP_UAM_MPC_UNDERACTUATED_A41CB1BA_NYN;
+constexpr int N = OCP_UAM_MPC_UNDERACTUATED_A41CB1BA_N;
 static_assert(N == kMpcHorizon, "acados horizon must match kMpcHorizon");
 
 inline SolverCapsule* createCapsule() {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_create_capsule();
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_create_capsule();
 }
 
 inline int createSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_create(capsule);
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_create(capsule);
 }
 
 inline int freeSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_free(capsule);
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_free(capsule);
 }
 
 inline int freeCapsule(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_free_capsule(capsule);
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_free_capsule(capsule);
 }
 
 inline int reset(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_reset(capsule, 1, 1, 1, 1);
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_reset(capsule, 1, 1, 1, 1);
 }
 
 inline int updateParams(SolverCapsule* capsule, int stage, double* params) {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_update_params(capsule, stage, params, NP);
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_update_params(capsule, stage, params, NP);
 }
 
 inline int solve(SolverCapsule* capsule) {
-    return ocp_uam_mpc_underactuated_290a4e05_acados_solve(capsule);
+    return ocp_uam_mpc_underactuated_a41cb1ba_acados_solve(capsule);
 }
 
 } // namespace uam_mpc_underactuated_generated
@@ -60,6 +60,8 @@ struct UnderactOptions {
     double maxTilt{0.45};
     double maxAngularVelocity{2.0};
     Vec3d tauExt{Vec3d::Zero()};
+    Vec3d com{-0.0144, 0.0, -0.0438};
+    Vec3d fExtW{Vec3d::Zero()};
     Vec4d jointBias{Vec4d::Zero()};
     Vec4d jointMin{Vec4d(-0.5 * __pi__, -2.6, -2.6, -2.6)};
     Vec4d jointMax{Vec4d(0.5 * __pi__, 2.6, 2.6, 2.6)};
@@ -106,7 +108,6 @@ public:
         consecutiveFailures_ = 0;
         needsWarmUp_ = true;
         qpWarmStartCold_ = false;
-        warmUpCount_ = 0;
         hasLoggedFirstCommit_ = false;
         measuredDt_ = 0.0;
         lastStatus_ = 0;
@@ -131,7 +132,23 @@ public:
     ) {
         options_.mass = mass;
         options_.tauExt = tauExt;
+        torqueBias_ = tauExt;
         options_.jointBias = jointBias;
+    }
+
+    void setVehicleParameters(double mass, const Vec3d& com) override {
+        options_.mass = mass;
+        options_.com = com;
+    }
+
+    void setDisturbanceEstimate(const WrenchEstimate& estimate) override {
+        if (estimate.valid) {
+            options_.fExtW = estimate.forceWorld;
+            options_.tauExt = torqueBias_ + estimate.torqueBody;
+        } else {
+            options_.fExtW.setZero();
+            options_.tauExt = torqueBias_;
+        }
     }
 
     void setMeasuredDt(double dt) override {
@@ -149,39 +166,35 @@ public:
     bool solve(
         const UamState& state,
         const MpcReference& reference,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
         MpcReferenceSequence sequence;
         sequence.fill(reference);
-        return solveInternal_(state, sequence, basePositionReference, command, true);
+        return solveInternal_(state, sequence, command, true);
     }
 
     bool solve(
         const UamState& state,
         const MpcReferenceSequence& sequence,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
-        return solveInternal_(state, sequence, basePositionReference, command, true);
+        return solveInternal_(state, sequence, command, true);
     }
 
     bool warmUp(
         const UamState& state,
         const MpcReference& reference,
-        const Vec3d& basePositionReference,
         UamCommand& command
     ) override {
         MpcReferenceSequence sequence;
         sequence.fill(reference);
-        return solveInternal_(state, sequence, basePositionReference, command, false);
+        return solveInternal_(state, sequence, command, false);
     }
 
 private:
     bool solveInternal_(
         const UamState& state,
         const MpcReferenceSequence& sequence,
-        const Vec3d& basePositionReference,
         UamCommand& command,
         bool commit
     ) {
@@ -247,7 +260,7 @@ private:
 
         for (int stage = 0; stage < uam_mpc_underactuated_generated::N; ++ stage) {
             const MpcReference& stageReference = sequence[stage];
-            auto params = makeParams_(stageReference, basePositionReference);
+            auto params = makeParams_(stageReference);
             auto yref = makeStageReference_(stageReference);
             ocp_nlp_cost_model_set(
                 capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
@@ -256,7 +269,7 @@ private:
         }
         const MpcReference& terminalReference =
             sequence[uam_mpc_underactuated_generated::N];
-        auto terminalParams = makeParams_(terminalReference, basePositionReference);
+        auto terminalParams = makeParams_(terminalReference);
         auto yrefTerminal = makeTerminalReference_(terminalReference);
         ocp_nlp_cost_model_set(
             capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
@@ -309,9 +322,7 @@ private:
             setQpWarmStart_(true);
             qpWarmStartCold_ = false;
         }
-        if (!commit) {
-            ++ warmUpCount_;
-        } else if (!hasLoggedFirstCommit_) {
+        if (commit && !hasLoggedFirstCommit_) {
             hasLoggedFirstCommit_ = true;
             std::fprintf(stderr,
                 "MPCFIRST warm=0 shift=%d stages=%d age=%.3f fail=%d\n",
@@ -343,8 +354,8 @@ private:
             std::fprintf(stderr,
                 "BASEDBG x0=(%.3f,%.3f,%.3f) ref=(%.3f,%.3f,%.3f) xN=(%.3f,%.3f,%.3f) u0=(%.3f,%.3f,%.3f,%.3f)\n",
                 state.position.x(), state.position.y(), state.position.z(),
-                basePositionReference.x(), basePositionReference.y(),
-                basePositionReference.z(),
+                sequence[0].basePosition.x(), sequence[0].basePosition.y(),
+                sequence[0].basePosition.z(),
                 xTrajectory_[uam_mpc_underactuated_generated::N][0],
                 xTrajectory_[uam_mpc_underactuated_generated::N][1],
                 xTrajectory_[uam_mpc_underactuated_generated::N][2],
@@ -403,7 +414,6 @@ public:
         consecutiveFailures_ = 0;
         needsWarmUp_ = true;
         qpWarmStartCold_ = false;
-        warmUpCount_ = 0;
         hasLoggedFirstCommit_ = false;
         measuredDt_ = 0.0;
         lastStatus_ = 0;
@@ -511,13 +521,13 @@ private:
         x[9] = q.z();
         for (int i = 0; i < 4; ++ i) {
             x[13 + i] = state.jointPosition[i];
+            x[17 + i] = state.jointVelocity[i];
         }
         return x;
     }
 
     std::array<double, uam_mpc_underactuated_generated::NP> makeParams_(
-        const MpcReference& reference,
-        const Vec3d& basePositionReference
+        const MpcReference& reference
     ) const {
         std::array<double, uam_mpc_underactuated_generated::NP> params{};
         Eigen::Quaterniond orientation = reference.eeOrientation.normalized();
@@ -532,22 +542,33 @@ private:
         params[4] = orientation.x();
         params[5] = orientation.y();
         params[6] = orientation.z();
+        params[7] = reference.eeVelocity[0];
+        params[8] = reference.eeVelocity[1];
+        params[9] = reference.eeVelocity[2];
         for (int i = 0; i < 4; ++ i) {
-            params[7 + i] = reference.joint[i];
+            params[10 + i] = reference.joint[i];
         }
         for (int i = 0; i < 8; ++ i) {
-            params[11 + i] = uPrev_[i];
+            params[14 + i] = uPrev_[i];
         }
-        params[19] = basePositionReference[0];
-        params[20] = basePositionReference[1];
-        params[21] = basePositionReference[2];
-        params[22] = reference.baseYaw;
+        params[22] = reference.basePosition[0];
+        params[23] = reference.basePosition[1];
+        params[24] = reference.basePosition[2];
+        params[25] = reference.baseYaw;
         for (int i = 0; i < 3; ++ i) {
-            params[23 + i] = options_.tauExt[i];
+            params[26 + i] = options_.tauExt[i];
+            params[34 + i] = options_.com[i];
+            params[37 + i] = options_.fExtW[i];
         }
         for (int i = 0; i < 4; ++ i) {
-            params[26 + i] = options_.jointBias[i];
+            params[29 + i] = options_.jointBias[i];
         }
+        params[33] = options_.mass;
+        for (int i = 0; i < 4; ++ i) {
+            params[40 + i] = reference.baseEsdf[i];
+            params[44 + i] = reference.eeEsdf[i];
+        }
+        params[48] = reference.avoidanceClearance;
         return params;
     }
 
@@ -556,12 +577,10 @@ private:
     ) const {
         std::array<double, uam_mpc_underactuated_generated::NY> yref{};
         for (int i = 0; i < 3; ++ i) {
-            yref[6 + i] = reference.baseVelocity[i];
+            yref[9 + i] = reference.baseVelocity[i];
         }
-        for (int i = 0; i < 4; ++ i) {
-            yref[13 + i] = reference.joint[i];
-        }
-        yref[22] = options_.mass * options_.gravity;
+        yref[15] = reference.baseYawRate;
+        yref[29] = options_.mass * options_.gravity;
         return yref;
     }
 
@@ -570,11 +589,9 @@ private:
     ) const {
         std::array<double, uam_mpc_underactuated_generated::NYE> yref{};
         for (int i = 0; i < 3; ++ i) {
-            yref[6 + i] = reference.baseVelocity[i];
+            yref[9 + i] = reference.baseVelocity[i];
         }
-        for (int i = 0; i < 4; ++ i) {
-            yref[13 + i] = reference.joint[i];
-        }
+        yref[15] = reference.baseYawRate;
         return yref;
     }
 
@@ -586,6 +603,7 @@ private:
         uam_mpc_underactuated_generated::N>;
 
     UnderactOptions options_;
+    Vec3d torqueBias_{Vec3d::Zero()};
     uam_mpc_underactuated_generated::SolverCapsule* capsule_{nullptr};
     VecXd uPrev_{VecXd::Zero(8)};
     StateTrajectory xTrajectory_{};
@@ -600,7 +618,6 @@ private:
     bool qpWarmStartCold_{false};
     bool hasLoggedFirstCommit_{false};
     int consecutiveFailures_{0};
-    int warmUpCount_{0};
     double measuredDt_{0.0};
     int debugCount_{0};
     int lastStatus_{0};

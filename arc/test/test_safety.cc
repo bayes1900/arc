@@ -46,6 +46,17 @@ TEST(SafetyMonitorTest, JointLimitAborts) {
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::ABORT);
 }
 
+TEST(SafetyMonitorTest, ClearanceHolds) {
+    arc::SafetyMonitor monitor;
+    arc::SafetyInput input = makeInput(1.0);
+    input.clearanceValid = true;
+    input.clearance = 0.02;
+    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
+
+    input.clearance = 0.5;
+    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::OK);
+}
+
 TEST(SafetyMonitorTest, EstopLands) {
     arc::SafetyMonitor monitor;
     arc::SafetyInput input = makeInput(1.0);

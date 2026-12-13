@@ -39,7 +39,7 @@ sys.path.insert(0, str(REPO_ROOT / "sim" / "scripts"))
 from common.cleanup_stale_experiment import cleanupStaleExperiment
 
 import rclpy
-from arcmsgs.msg import GraspCommand, GraspState
+from arcmsgs.msg import GraspCommand, GraspState, UamCommand
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -80,6 +80,14 @@ class TrialRecorder(Node):
         self.finished = False
         self.startTime = None
         self.startWall = None
+        self.startStamp = None
+        self.finalStamp = None
+        self.maxSpeed = 0.0
+        self.maxTilt = 0.0
+        self.maxAcceleration = 0.0
+        self.maxTorque = 0.0
+        self.previousLinear = None
+        self.previousOdomStamp = None
         self.baselineZ = None
         self.peakZ = None
         self.finalZ = None
@@ -100,6 +108,8 @@ class TrialRecorder(Node):
             Odometry, truthTopic, self.onTruthOdom, 50)
         self.create_subscription(GraspState, "/grasp/state", self.onState, 10)
         self.create_subscription(
+            UamCommand, "/control/uam_cmd", self.onCommand, 20)
+        self.create_subscription(
             Detection3DArray, "/tracking/output", self.onDetection, 20)
         self.commandPublisher = self.create_publisher(
             GraspCommand, "/grasp/command", 10)
@@ -113,11 +123,37 @@ class TrialRecorder(Node):
         linear = message.twist.twist.linear
         speed = math.sqrt(
             linear.x * linear.x + linear.y * linear.y + linear.z * linear.z)
+        self.maxSpeed = max(self.maxSpeed, speed)
+        stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+        if (self.started and self.previousLinear is not None
+                and self.previousOdomStamp is not None
+                and stamp > self.previousOdomStamp + 1e-4):
+            dt = stamp - self.previousOdomStamp
+            ax = (linear.x - self.previousLinear[0]) / dt
+            ay = (linear.y - self.previousLinear[1]) / dt
+            az = (linear.z - self.previousLinear[2]) / dt
+            self.maxAcceleration = max(
+                self.maxAcceleration, math.sqrt(ax * ax + ay * ay + az * az))
+        self.previousLinear = (linear.x, linear.y, linear.z)
+        if stamp > 0.0:
+            self.previousOdomStamp = stamp
+        orientation = message.pose.pose.orientation
+        cosTilt = 1.0 - 2.0 * (
+            orientation.x * orientation.x + orientation.y * orientation.y)
+        self.maxTilt = max(self.maxTilt, math.acos(max(-1.0, min(1.0, cosTilt))))
         if speed < self.stableSpeed:
             if self.stableSince is None:
                 self.stableSince = now
         else:
             self.stableSince = None
+
+    def onCommand(self, message):
+        if not self.started:
+            return
+        torque = message.torque
+        norm = math.sqrt(
+            torque.x * torque.x + torque.y * torque.y + torque.z * torque.z)
+        self.maxTorque = max(self.maxTorque, norm)
 
     def onTruthOdom(self, message):
         stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
@@ -174,8 +210,13 @@ class TrialRecorder(Node):
     def onState(self, message):
         now = time.monotonic()
         state = int(message.state)
+        stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+        if stamp <= 0.0:
+            stamp = None
+        if self.started and self.startStamp is None and stamp is not None:
+            self.startStamp = stamp
         if self.started and state != self.lastState:
-            self.transitions.append({
+            transition = {
                 "t": round(now - self.startTime, 3),
                 "state": state,
                 "name": self.STATE_NAMES.get(state, str(state)),
@@ -183,7 +224,10 @@ class TrialRecorder(Node):
                 "position_error": round(float(message.position_error), 5),
                 "orientation_error": round(float(message.orientation_error), 5),
                 "detail": str(message.detail),
-            })
+            }
+            if stamp is not None and self.startStamp is not None:
+                transition["t_sim"] = round(stamp - self.startStamp, 3)
+            self.transitions.append(transition)
             self.maxPositionError = max(
                 self.maxPositionError, float(message.position_error))
             self.maxOrientationError = max(
@@ -193,6 +237,8 @@ class TrialRecorder(Node):
                 self.finalState = state
                 self.finalDetail = str(message.detail)
                 self.finalResult = int(message.result)
+                if stamp is not None:
+                    self.finalStamp = stamp
         self.lastState = state
 
     def tick(self):
@@ -217,6 +263,12 @@ class TrialRecorder(Node):
         command.header.stamp = self.get_clock().now().to_msg()
         command.target_id = self.targetId
         command.command = GraspCommand.COMMAND_START
+        self.maxSpeed = 0.0
+        self.maxTilt = 0.0
+        self.maxAcceleration = 0.0
+        self.maxTorque = 0.0
+        self.previousLinear = None
+        self.previousOdomStamp = None
         self.commandPublisher.publish(command)
         self.started = True
         self.startTime = now
@@ -255,6 +307,14 @@ class TrialRecorder(Node):
             "duration_s": (
                 round(time.monotonic() - self.startTime, 3)
                 if self.startTime is not None else None),
+            "duration_sim": (
+                round(self.finalStamp - self.startStamp, 3)
+                if self.startStamp is not None and self.finalStamp is not None
+                else None),
+            "max_speed": round(self.maxSpeed, 4),
+            "max_tilt": round(self.maxTilt, 4),
+            "max_acceleration": round(self.maxAcceleration, 4),
+            "max_torque": round(self.maxTorque, 4),
             "max_position_error": self.maxPositionError,
             "max_orientation_error": self.maxOrientationError,
             "transitions": self.transitions,
@@ -495,6 +555,29 @@ class TrialRunner:
             reason = "timeout" if recorder.timeout else None
         return reason
 
+    def readSolveStats(self):
+        avg = None
+        peak = None
+        path = self.trialDir / "ros.log"
+        if not path.exists():
+            return avg, peak
+        for line in path.read_text(
+                encoding="utf-8", errors="replace").splitlines():
+            if "SAFETY action=" not in line:
+                continue
+            for token in line.split():
+                if token.startswith("avg="):
+                    try:
+                        avg = float(token[4:].rstrip("ms"))
+                    except ValueError:
+                        pass
+                elif token.startswith("max="):
+                    try:
+                        peak = float(token[4:].rstrip("ms"))
+                    except ValueError:
+                        pass
+        return avg, peak
+
     def run(self):
         cleanupStaleExperiment("all")
         recorder = TrialRecorder(
@@ -515,6 +598,8 @@ class TrialRunner:
 
         result["trial"] = self.trialIndex
         result["seed"] = self.config.seed + self.trialIndex - 1
+        result["solve_time_avg_ms"], result["solve_time_max_ms"] = \
+            self.readSolveStats()
         result["plant_tail"] = (
             self.plantProcess.tail() if self.plantProcess is not None else "")
         result["ros_tail"] = (
@@ -615,6 +700,38 @@ class RegressionRunner:
         durations = [
             item["duration_s"] for item in results
             if item["duration_s"] is not None]
+        simDurations = [
+            item["duration_sim"] for item in results
+            if item["duration_sim"] is not None]
+        maxSpeeds = [item["max_speed"] for item in results]
+        maxTilts = [item["max_tilt"] for item in results]
+        maxAccelerations = [item.get("max_acceleration", 0.0) for item in results]
+        maxTorques = [item.get("max_torque", 0.0) for item in results]
+        solveAvgs = [
+            item["solve_time_avg_ms"] for item in results
+            if item.get("solve_time_avg_ms") is not None]
+        solveMaxes = [
+            item["solve_time_max_ms"] for item in results
+            if item.get("solve_time_max_ms") is not None]
+        stageDurations = {}
+        for item in results:
+            transitions = item["transitions"]
+            for index, transition in enumerate(transitions):
+                if "t_sim" not in transition:
+                    continue
+                if (index + 1 < len(transitions)
+                        and "t_sim" in transitions[index + 1]):
+                    end = transitions[index + 1]["t_sim"]
+                elif item["duration_sim"] is not None:
+                    end = item["duration_sim"]
+                else:
+                    continue
+                if end >= transition["t_sim"]:
+                    stageDurations.setdefault(transition["name"], []).append(
+                        round(end - transition["t_sim"], 3))
+        stageMeans = {
+            name: round(statistics.mean(values), 3)
+            for name, values in stageDurations.items()}
         failureStates = {}
         for item in results:
             if item["success"]:
@@ -636,6 +753,19 @@ class RegressionRunner:
             "object_rise_max": max(rises) if rises else 0.0,
             "duration_mean": (
                 statistics.mean(durations) if durations else None),
+            "duration_sim_mean": (
+                statistics.mean(simDurations) if simDurations else None),
+            "max_speed_max": max(maxSpeeds) if maxSpeeds else 0.0,
+            "max_tilt_max": max(maxTilts) if maxTilts else 0.0,
+            "max_acceleration_max": (
+                max(maxAccelerations) if maxAccelerations else 0.0),
+            "max_torque_max": max(maxTorques) if maxTorques else 0.0,
+            "solve_time_avg_mean": (
+                statistics.mean(solveAvgs) if solveAvgs else None),
+            "solve_time_max_max": (
+                max(solveMaxes) if solveMaxes else None),
+            "stage_durations": stageDurations,
+            "stage_durations_mean": stageMeans,
             "results": results,
         }
         (self.outputDir / "summary.json").write_text(
@@ -650,14 +780,23 @@ class RegressionRunner:
 
     def writeCsv(self, results):
         lines = [
-            "trial,seed,success,final_state,rise_m,duration_s,detail"]
+            "trial,seed,success,final_state,rise_m,duration_s,duration_sim,"
+            "max_speed,max_acceleration,max_tilt,max_torque,"
+            "solve_avg_ms,solve_max_ms,detail"]
         for item in results:
+            solveAvg = item.get("solve_time_avg_ms")
+            solveMax = item.get("solve_time_max_ms")
             lines.append(
-                "%d,%d,%s,%s,%.6f,%s,%s" % (
+                "%d,%d,%s,%s,%.6f,%s,%s,%.4f,%.4f,%.4f,%.4f,%s,%s,%s" % (
                     item["trial"], item["seed"], item["success"],
                     item["final_state_name"] or "",
                     item["object_rise"],
                     "" if item["duration_s"] is None else "%.3f" % item["duration_s"],
+                    "" if item["duration_sim"] is None else "%.3f" % item["duration_sim"],
+                    item["max_speed"], item.get("max_acceleration", 0.0),
+                    item["max_tilt"], item.get("max_torque", 0.0),
+                    "" if solveAvg is None else "%.3f" % solveAvg,
+                    "" if solveMax is None else "%.3f" % solveMax,
                     (item["final_detail"] or "").replace(",", ";")))
         (self.outputDir / "summary.csv").write_text(
             "\n".join(lines) + "\n", encoding="utf-8")
@@ -673,21 +812,50 @@ class RegressionRunner:
                 100.0 * summary["success_rate"]),
             "- 物体平均上升：%.4f m" % summary["object_rise_mean"],
             "- 物体上升中位数：%.4f m" % summary["object_rise_median"],
+            "- 平均 sim 用时：%s" % (
+                "-" if summary["duration_sim_mean"] is None
+                else "%.2f s" % summary["duration_sim_mean"]),
+            "- 最大峰值速度：%.3f m/s" % summary["max_speed_max"],
+            "- 最大峰值加速度：%.2f m/s²" % summary["max_acceleration_max"],
+            "- 最大峰值倾角：%.3f rad" % summary["max_tilt_max"],
+            "- 最大峰值力矩：%.2f N·m" % summary["max_torque_max"],
+            "- MPC 平均求解：%s" % (
+                "-" if summary["solve_time_avg_mean"] is None
+                else "%.2f ms" % summary["solve_time_avg_mean"]),
+            "- MPC 最大求解：%s" % (
+                "-" if summary["solve_time_max_max"] is None
+                else "%.2f ms" % summary["solve_time_max_max"]),
             "",
             "## 逐次结果",
             "",
-            "| Trial | Seed | 结果 | 终态 | 上升(m) | 用时(s) | Detail |",
-            "|---|---|---|---|---|---|---|",
+            "| Trial | Seed | 结果 | 终态 | 上升(m) | 用时(s) | sim用时(s) | 峰值速度(m/s) | 峰值加速度(m/s²) | 峰值倾角(rad) | 峰值力矩(N·m) | 求解max(ms) | Detail |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for item in summary["results"]:
+            solveMax = item.get("solve_time_max_ms")
             lines.append(
-                "| %d | %d | %s | %s | %.4f | %s | %s |" % (
+                "| %d | %d | %s | %s | %.4f | %s | %s | %.3f | %.2f | %.3f | %.2f | %s | %s |" % (
                     item["trial"], item["seed"],
                     "PASS" if item["success"] else "FAIL",
                     item["final_state_name"] or "-",
                     item["object_rise"],
                     "-" if item["duration_s"] is None else "%.1f" % item["duration_s"],
+                    "-" if item["duration_sim"] is None else "%.2f" % item["duration_sim"],
+                    item["max_speed"], item.get("max_acceleration", 0.0),
+                    item["max_tilt"], item.get("max_torque", 0.0),
+                    "-" if solveMax is None else "%.2f" % solveMax,
                     (item["final_detail"] or "-")))
+        stageMeans = summary.get("stage_durations_mean", {})
+        if stageMeans:
+            lines.extend([
+                "",
+                "## 阶段耗时（sim time 均值）",
+                "",
+                "| 阶段 | 均值(s) |",
+                "|---|---|",
+            ])
+            for name, value in stageMeans.items():
+                lines.append("| %s | %.3f |" % (name, value))
         lines.append("")
         (self.outputDir / "summary.md").write_text(
             "\n".join(lines), encoding="utf-8")
@@ -761,7 +929,7 @@ def parseArgs():
         help="world y of the grasp workspace origin")
     parser.add_argument("--lidar", action="store_true", default=False,
                         help="enable the plant LiDAR/IMU sensor stream")
-    parser.add_argument("--lidar-preset", choices=["fast", "balanced", "high"],
+    parser.add_argument("--lidar-preset", choices=["fast", "balanced", "high", "grasp"],
                         default="fast")
     parser.add_argument("--odom-source", choices=["truth", "lio"],
                         default="truth",

@@ -136,6 +136,10 @@ inline void clampNorm(Eigen::Vector3d& vector, double maxNorm) {
     }
 }
 
+inline double wrapAngle(double angle) {
+    return std::atan2(std::sin(angle), std::cos(angle));
+}
+
 inline Eigen::Quaterniond advanceOrientation(
     const Eigen::Quaterniond& from,
     const Eigen::Quaterniond& to,

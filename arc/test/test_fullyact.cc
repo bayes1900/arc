@@ -24,9 +24,10 @@ TEST(FullyActTest, HoverCommandIsFinite) {
     reference.eePosition = ee.position;
     reference.eeOrientation = ee.orientation;
     reference.joint = state.jointPosition;
+    reference.basePosition = state.position;
 
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, reference, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
     EXPECT_EQ(mpc.lastStatus(), 0);
     EXPECT_TRUE(command.force.allFinite());
     EXPECT_TRUE(command.torque.allFinite());
@@ -55,6 +56,7 @@ TEST(FullyActTest, SequenceSolveUsesNodeGrid) {
     reference.eePosition = ee.position;
     reference.eeOrientation = ee.orientation;
     reference.joint = state.jointPosition;
+    reference.basePosition = state.position;
 
     const auto& times = mpc.nodeTimes();
     ASSERT_EQ(times.size(), static_cast<size_t>(arc::kMpcHorizon + 1));
@@ -68,7 +70,7 @@ TEST(FullyActTest, SequenceSolveUsesNodeGrid) {
     sequence.fill(reference);
     sequence[arc::kMpcHorizon].baseVelocity = arc::Vec3d(0.1, 0.0, 0.0);
     arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, sequence, state.position, command));
+    ASSERT_TRUE(mpc.solve(state, sequence, command));
     EXPECT_TRUE(command.force.allFinite());
     EXPECT_TRUE(command.joint.allFinite());
 }

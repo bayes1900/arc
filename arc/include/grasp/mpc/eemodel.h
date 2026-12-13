@@ -34,6 +34,10 @@ public:
         return ee * eeToTool_;
     }
 
+    Eigen::Isometry3d toolPoseInBase(const Vec4d& joint) const {
+        return toolPose(baseToArmBase_ * armBaseToEe(joint));
+    }
+
     EeState forwardKinematics(const UamState& state, bool tool = false) const {
         EeState ee;
         const Eigen::Isometry3d baseToEePose = baseToEe(state);

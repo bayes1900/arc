@@ -67,7 +67,7 @@ parser.add_argument(
     help="world y of the grasp workspace origin (base y)")
 parser.add_argument("--lidar", action="store_true", default=False,
                     help="enable the MultiMeshRayCaster LiDAR and sensor UDP stream")
-parser.add_argument("--lidar-preset", choices=["fast", "balanced", "high"],
+parser.add_argument("--lidar-preset", choices=["fast", "balanced", "high", "grasp"],
                     default="fast")
 parser.add_argument("--sensor-port", type=int, default=46002)
 parser.add_argument("--imu-rate", type=float, default=100.0)
@@ -135,6 +135,15 @@ LIDAR_PRESETS = {
     "fast": {"channels": 8, "horizontalRes": 6.0, "maxDistance": 8.0, "fps": 2.0},
     "balanced": {"channels": 16, "horizontalRes": 2.0, "maxDistance": 12.0, "fps": 5.0},
     "high": {"channels": 32, "horizontalRes": 1.0, "maxDistance": 40.0, "fps": 10.0},
+    # Downward-biased pattern for table-top grasp scenes; the Livox-style
+    # (-7, 52) pattern only sees the ground beyond the preset max distance.
+    "grasp": {
+        "channels": 16,
+        "horizontalRes": 3.0,
+        "maxDistance": 5.0,
+        "fps": 5.0,
+        "verticalFov": (-80.0, 25.0),
+    },
 }
 DEFAULT_USD = (
     "/sandbox/ame/workspace/drone/playground/ambench/"
@@ -281,7 +290,7 @@ def buildLidarSensor(presetName, meshPrimPaths):
     preset = LIDAR_PRESETS[presetName]
     pattern = patterns.LidarPatternCfg(
         channels=preset["channels"],
-        vertical_fov_range=(-7.0, 52.0),
+        vertical_fov_range=tuple(preset.get("verticalFov", (-7.0, 52.0))),
         horizontal_fov_range=(-180.0, 180.0),
         horizontal_res=preset["horizontalRes"],
     )

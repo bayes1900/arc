@@ -4,20 +4,24 @@
 
 namespace arc {
 
+struct TaskTrajectoryInput {
+    Vec3d startToolPosition{Vec3d::Zero()};
+    Eigen::Quaterniond startToolOrientation{1.0, 0.0, 0.0, 0.0};
+    Vec3d startToolVelocity{Vec3d::Zero()};
+    Vec3d startBasePosition{Vec3d::Zero()};
+    Vec3d startBaseVelocity{Vec3d::Zero()};
+    double startBaseYaw{0.0};
+    double startBaseYawRate{0.0};
+    GraspGoal goal;
+    GraspState phase{GraspState::IDLE};
+    std::array<double, kMpcHorizon + 1> nodeTimes{};
+};
+
 class TaskTrajectoryBuilder {
 public:
     virtual ~TaskTrajectoryBuilder() = default;
 
-    virtual TaskTrajectory build(
-        const Vec3d& startToolPosition,
-        const Eigen::Quaterniond& startToolOrientation,
-        const Vec3d& startToolVelocity,
-        const Eigen::Isometry3d& goalToolPose,
-        const Vec3d& goalToolVelocity,
-        const GraspTarget& target,
-        GraspState phase,
-        const std::array<double, kMpcHorizon + 1>& nodeTimes
-    ) = 0;
+    virtual TaskTrajectory build(const TaskTrajectoryInput& input) = 0;
 };
 
 } // arc

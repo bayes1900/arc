@@ -6,10 +6,45 @@
 
 namespace {
 
-TEST(GraspControllerTest, HoverWhenTargetIsAtEe) {
+arc::UamState makeState() {
     arc::UamState state;
     state.position = arc::Vec3d(0.0, 0.0, 1.0);
     state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, 1.4, 1.3, 1.4);
+    return state;
+}
+
+arc::GraspTarget makeTarget(
+    const arc::Vec3d& position,
+    double yaw = 0.0
+) {
+    arc::GraspTarget target;
+    target.valid = true;
+    target.stamp = 0.0;
+    target.age = 0.0;
+    target.pose = arc::misc::poseFromXyzRpy(position, 0.0, 0.0, yaw);
+    return target;
+}
+
+class VerticalWallField : public arc::ObstacleField {
+public:
+    bool ready() const override {
+        return true;
+    }
+
+    bool query(const arc::Vec3d& position, arc::Vec4d& linearization) const override {
+        linearization = arc::Vec4d(
+            position.y() + 0.1, 0.0, 1.0, 0.0);
+        return true;
+    }
+};
+
+double wrappedDistance(double first, double second) {
+    return std::abs(arc::misc::wrapAngle(first - second));
+}
+
+TEST(GraspControllerTest, HoverWhenTargetIsAtEe) {
+    arc::UamState state = makeState();
     state.jointPosition = arc::Vec4d(0.0, -0.4, 0.8, -0.4);
 
     arc::UamKinematics kinematics;
@@ -65,10 +100,7 @@ TEST(GraspControllerTest, HoverCorrectsAltitudeError) {
     config.mass = 4.3;
     arc::GraspController controller(config);
 
-    arc::UamState state;
-    state.position = arc::Vec3d(0.0, 0.0, 1.0);
-    state.orientation = Eigen::Quaterniond::Identity();
-    state.jointPosition = arc::Vec4d(0.0, -0.4, 0.8, -0.4);
+    arc::UamState state = makeState();
 
     arc::UamCommand command;
     EXPECT_FALSE(controller.update(
@@ -107,23 +139,14 @@ TEST(GraspControllerTest, InvalidStateFallsBackToFiniteHover) {
 
 TEST(GraspControllerTest, FarTargetFirstUpdateDoesNotJump) {
     arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
     arc::GraspController controller(config);
     if (!controller.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
 
-    arc::UamState state;
-    state.position = arc::Vec3d(0.0, 0.0, 1.0);
-    state.orientation = Eigen::Quaterniond::Identity();
-    state.jointPosition = arc::Vec4d(0.0, -0.4, 0.8, -0.4);
-
-    arc::GraspTarget target;
-    target.valid = true;
-    target.stamp = 0.0;
-    target.age = 0.0;
-    target.pose = arc::misc::poseFromXyzRpy(
-        arc::Vec3d(2.0, 0.0, 1.0), 0.0, 0.0, 0.0);
-    controller.setTarget(target, 0.0);
+    arc::UamState state = makeState();
+    controller.setTarget(makeTarget(arc::Vec3d(2.0, 0.0, 1.0)), 0.0);
 
     arc::UamCommand command;
     for (int i = 0; i < 5; ++ i) {
@@ -132,85 +155,222 @@ TEST(GraspControllerTest, FarTargetFirstUpdateDoesNotJump) {
             arc::Vec3d::Zero(), arc::GraspState::IDLE, command));
         EXPECT_TRUE(command.force.allFinite());
         EXPECT_TRUE(command.joint.allFinite());
+        EXPECT_TRUE(controller.lastSequence()[0].basePosition.isApprox(
+            state.position, 1e-9));
+        EXPECT_NEAR(controller.lastSequence()[0].baseYaw, 0.0, 1e-9);
     }
 }
 
-TEST(GraspControllerTest, AlignKeepsStationFollowing) {
+TEST(GraspControllerTest, BasePositionPlansTowardTarget) {
     arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
     arc::GraspController controller(config);
     if (!controller.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
 
-    arc::UamState state;
-    state.position = arc::Vec3d(0.0, 0.0, 1.0);
-    state.orientation = Eigen::Quaterniond::Identity();
-    state.jointPosition = arc::Vec4d(0.0, -0.4, 0.8, -0.4);
-
-    arc::GraspTarget target;
-    target.valid = true;
-    target.stamp = 0.0;
-    target.age = 0.0;
-    target.pose = arc::misc::poseFromXyzRpy(
-        arc::Vec3d(0.7, 0.0, 0.743), 0.0, 0.0, 0.0);
-    controller.setTarget(target, 0.0);
+    arc::UamState state = makeState();
+    controller.setTarget(makeTarget(arc::Vec3d(2.0, 0.0, 1.0)), 0.0);
 
     arc::UamCommand command;
     ASSERT_TRUE(controller.update(
         state, 0.0, 0.01, 1.0, false, arc::Vec3d::Zero(),
-        arc::GraspState::ALIGN, command));
-    const arc::Vec3d first = controller.referenceBuilder().station();
-    ASSERT_TRUE(controller.update(
-        state, 0.01, 0.01, 1.0, false, arc::Vec3d::Zero(),
-        arc::GraspState::ALIGN, command));
-    const arc::Vec3d second = controller.referenceBuilder().station();
-    EXPECT_GT((second - first).norm(), 0.0);
+        arc::GraspState::IDLE, command));
+    const arc::MpcReferenceSequence& sequence = controller.lastSequence();
+    EXPECT_TRUE(sequence[0].basePosition.isApprox(state.position, 1e-9));
+    EXPECT_GT(sequence[arc::kMpcHorizon].basePosition.x(), state.position.x());
+    EXPECT_LE(
+        (sequence[1].basePosition - sequence[0].basePosition).norm(),
+        0.25 * 0.02 + 1e-9);
 }
 
-TEST(GraspControllerTest, CloseFollowsLowSpeedTarget) {
+TEST(GraspControllerTest, BaseYawPlansTowardTarget) {
     arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
+    config.lockTargetYaw = false;
     arc::GraspController controller(config);
     if (!controller.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
 
-    arc::UamState state;
-    state.position = arc::Vec3d(0.0, 0.0, 1.0);
-    state.orientation = Eigen::Quaterniond::Identity();
-    state.jointPosition = arc::Vec4d(0.0, -0.4, 0.8, -0.4);
-
-    arc::GraspTarget target;
-    target.valid = true;
-    target.stamp = 0.0;
-    target.age = 0.0;
-    target.pose = arc::misc::poseFromXyzRpy(
-        arc::Vec3d(0.7, 0.0, 0.743), 0.0, 0.0, 0.0);
+    arc::UamState state = makeState();
+    const arc::GraspTarget target = makeTarget(
+        arc::Vec3d(0.7, 0.0, 0.743), 0.6);
     controller.setTarget(target, 0.0);
 
-    arc::UamCommand command;
-    double now = 0.0;
-    for (int i = 0; i < 120; ++ i) {
-        now += 0.1;
-        controller.update(
-            state, now, 0.1, 1.0, true, arc::Vec3d::Zero(),
-            arc::GraspState::IDLE, command);
-    }
-    const arc::Vec3d first = controller.referenceBuilder().station();
+    const Eigen::Isometry3d goalTool =
+        controller.goalBuilder().desiredToolPose(
+            target, false, arc::Vec3d::Zero(), 0.0);
+    const double goalYaw = arc::misc::wrapAngle(
+        arc::misc::rpyFromQuaternion(Eigen::Quaterniond(goalTool.linear()))[2]
+        - controller.goalBuilder().toolYawInBase());
 
-    const double dt = 0.01;
-    const double speed = 0.05;
-    for (int i = 0; i < 50; ++ i) {
-        now += dt;
-        target.pose.translation().x() += speed * dt;
+    arc::UamCommand command;
+    ASSERT_TRUE(controller.update(
+        state, 0.0, 0.02, 1.0, false, arc::Vec3d::Zero(),
+        arc::GraspState::IDLE, command));
+    const arc::MpcReferenceSequence& sequence = controller.lastSequence();
+    EXPECT_NEAR(sequence[0].baseYaw, 0.0, 1e-9);
+    EXPECT_LT(
+        wrappedDistance(sequence[arc::kMpcHorizon].baseYaw, goalYaw),
+        wrappedDistance(0.0, goalYaw) - 1e-3);
+}
+
+TEST(GraspControllerTest, BaseYawCarriesToolWhenRelativePoseHeld) {
+    arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
+    config.lockTargetYaw = false;
+    arc::GraspController controller(config);
+    if (!controller.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state = makeState();
+    controller.setTarget(makeTarget(arc::Vec3d(0.7, 0.0, 0.743), 0.0), 0.0);
+
+    arc::UamCommand command;
+    ASSERT_TRUE(controller.update(
+        state, 0.0, 0.02, 1.0, false, arc::Vec3d::Zero(),
+        arc::GraspState::IDLE, command));
+    const arc::MpcReferenceSequence& sequence = controller.lastSequence();
+    const arc::Vec3d homeOffset = controller.goalBuilder().toolOffsetInBase();
+    const double homeYaw = controller.goalBuilder().toolYawInBase();
+    for (int i = 0; i <= arc::kMpcHorizon; ++ i) {
+        const Eigen::Isometry3d basePose = arc::misc::poseFromXyzRpy(
+            sequence[i].basePosition, 0.0, 0.0, sequence[i].baseYaw);
+        const arc::Vec3d toolPosition = sequence[i].eePosition
+            + sequence[i].eeOrientation * config.grasp.toolOffset;
+        const arc::Vec3d relativePosition = basePose.linear().transpose()
+            * (toolPosition - sequence[i].basePosition);
+        const arc::Mat3d relativeRotation = basePose.linear().transpose()
+            * sequence[i].eeOrientation.toRotationMatrix();
+        const double relativeYaw = arc::misc::rpyFromQuaternion(
+            Eigen::Quaterniond(relativeRotation))[2];
+        EXPECT_TRUE(relativePosition.isApprox(homeOffset, 1e-9));
+        EXPECT_NEAR(arc::misc::wrapAngle(relativeYaw - homeYaw), 0.0, 1e-9);
+    }
+}
+
+TEST(GraspControllerTest, InitialYawOffsetIsCorrected) {
+    arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
+    config.lockTargetYaw = false;
+    arc::GraspController controller(config);
+    if (!controller.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state = makeState();
+    state.orientation = Eigen::Quaterniond(
+        Eigen::AngleAxisd(1.0, arc::Vec3d::UnitZ()));
+    const arc::GraspTarget target = makeTarget(
+        arc::Vec3d(0.7, 0.0, 0.743), -0.5);
+    controller.setTarget(target, 0.0);
+
+    const Eigen::Isometry3d goalTool =
+        controller.goalBuilder().desiredToolPose(
+            target, false, arc::Vec3d::Zero(), 1.0);
+    const double goalYaw = arc::misc::wrapAngle(
+        arc::misc::rpyFromQuaternion(Eigen::Quaterniond(goalTool.linear()))[2]
+        - controller.goalBuilder().toolYawInBase());
+
+    arc::UamCommand command;
+    ASSERT_TRUE(controller.update(
+        state, 0.0, 0.02, 1.0, false, arc::Vec3d::Zero(),
+        arc::GraspState::IDLE, command));
+    const arc::MpcReferenceSequence& sequence = controller.lastSequence();
+    EXPECT_NEAR(sequence[0].baseYaw, 1.0, 1e-9);
+    EXPECT_LT(
+        wrappedDistance(sequence[arc::kMpcHorizon].baseYaw, goalYaw),
+        wrappedDistance(1.0, goalYaw) - 1e-3);
+}
+
+TEST(GraspControllerTest, LockedYawHoldsCurrentHeading) {
+    arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
+    config.lockTargetYaw = true;
+    arc::GraspController controller(config);
+    if (!controller.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state = makeState();
+    state.orientation = Eigen::Quaterniond(
+        Eigen::AngleAxisd(0.2, arc::Vec3d::UnitZ()));
+    controller.setTarget(makeTarget(arc::Vec3d(0.7, 0.0, 0.743), 1.5), 0.0);
+
+    arc::UamCommand command;
+    ASSERT_TRUE(controller.update(
+        state, 0.0, 0.02, 1.0, false, arc::Vec3d::Zero(),
+        arc::GraspState::IDLE, command));
+    const arc::MpcReferenceSequence& sequence = controller.lastSequence();
+    for (int i = 0; i <= arc::kMpcHorizon; ++ i) {
+        EXPECT_NEAR(sequence[i].baseYaw, 0.2, 1e-9);
+        EXPECT_NEAR(sequence[i].baseYawRate, 0.0, 1e-9);
+    }
+}
+
+TEST(GraspControllerTest, MovingTargetShiftsBaseReference) {
+    arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
+    arc::GraspController controller(config);
+    if (!controller.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state = makeState();
+    arc::UamCommand command;
+    arc::GraspTarget target = makeTarget(arc::Vec3d(0.7, 0.0, 0.743));
+    controller.setTarget(target, 0.0);
+    ASSERT_TRUE(controller.update(
+        state, 0.0, 0.02, 1.0, false, arc::Vec3d::Zero(),
+        arc::GraspState::IDLE, command));
+    const double before =
+        controller.lastSequence()[arc::kMpcHorizon].basePosition.x();
+
+    double now = 0.0;
+    for (int i = 0; i < 20; ++ i) {
+        now += 0.02;
+        target.pose.translation().x() += 0.005;
         target.stamp = now;
-        target.age = 0.0;
         controller.setTarget(target, now);
         ASSERT_TRUE(controller.update(
-            state, now, dt, 1.0, false, arc::Vec3d::Zero(),
-            arc::GraspState::CLOSE, command));
+            state, now, 0.02, 1.0, false, arc::Vec3d::Zero(),
+            arc::GraspState::IDLE, command));
     }
-    const arc::Vec3d second = controller.referenceBuilder().station();
-    EXPECT_NEAR(second.x() - first.x(), 50.0 * speed * dt, 5e-3);
+    const double after =
+        controller.lastSequence()[arc::kMpcHorizon].basePosition.x();
+    EXPECT_GT(after, before + 1e-3);
+}
+
+TEST(GraspControllerTest, ObstacleFieldShiftsBaseReference) {
+    VerticalWallField field;
+    arc::GraspControllerConfig config;
+    config.grasp.defaultJoint = makeState().jointPosition;
+    config.obstacleAvoidanceEnabled = true;
+    config.avoidanceClearance = 0.3;
+    config.avoidanceBand = 1.0;
+    config.avoidanceReplanMargin = 0.2;
+    config.avoidanceBaseOffsetLimit = 0.3;
+    config.avoidanceExclusionRadius = 0.0;
+    arc::GraspController controller(config);
+    if (!controller.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+    controller.setObstacleField(&field);
+    controller.setTarget(makeTarget(arc::Vec3d(0.7, 0.0, 0.743)), 0.0);
+
+    arc::UamCommand command;
+    ASSERT_TRUE(controller.update(
+        makeState(), 0.0, 0.02, 1.0, false, arc::Vec3d::Zero(),
+        arc::GraspState::IDLE, command));
+    const arc::MpcReferenceSequence& sequence = controller.lastSequence();
+    EXPECT_GT(sequence[0].basePosition.y(), 1e-3);
+    EXPECT_NEAR(sequence[0].avoidanceClearance, 0.3, 1e-9);
+    EXPECT_GT(sequence[0].baseEsdf[0], 0.1);
+    EXPECT_TRUE(controller.clearanceValid());
+    EXPECT_LT(controller.minClearance(), 0.3);
+    EXPECT_TRUE(controller.avoidanceReplanRequested());
 }
 
 TEST(GraspControllerTest, BaseTargetMatchesWorldTarget) {
