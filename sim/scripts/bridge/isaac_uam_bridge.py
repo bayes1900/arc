@@ -15,7 +15,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState, PointCloud2, PointField
 import tf2_ros
 
-from arcmsgs.msg import AttitudeCommand, UamCommand
+from arcmsgs.msg import ActuatorWrench, AttitudeCommand, UamCommand
 from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -82,6 +82,10 @@ class IsaacUamBridge(Node):
             self.truthOdomPub = self.create_publisher(
                 Odometry, self.truthOdomTopic, 100)
         self.jointPub = self.create_publisher(JointState, "joint_states", 50)
+        self.actuatorWrenchPub = self.create_publisher(
+            ActuatorWrench, "actuator/wrench", 20)
+        self.wrenchTruthPub = self.create_publisher(
+            ActuatorWrench, "sim/wrench_truth", 20)
         self.clockPub = self.create_publisher(Clock, "/clock", 10)
         self.lidarPub = self.create_publisher(PointCloud2, "sensor/lidar_1", 10)
         self.imuPub = self.create_publisher(Imu, "sensor/imu_1", 200)
@@ -349,6 +353,32 @@ class IsaacUamBridge(Node):
         joints.position = [float(v) for v in state["joint_position"]]
         joints.velocity = [float(v) for v in state["joint_velocity"]]
         self.jointPub.publish(joints)
+
+        actuatorWrench = state.get("actuator_wrench")
+        if actuatorWrench is not None:
+            wrench = ActuatorWrench()
+            wrench.header.stamp = stamp
+            wrench.header.frame_id = self.odomFrame
+            wrench.force_world.x = float(actuatorWrench["force_world"][0])
+            wrench.force_world.y = float(actuatorWrench["force_world"][1])
+            wrench.force_world.z = float(actuatorWrench["force_world"][2])
+            wrench.torque_body.x = float(actuatorWrench["torque_body"][0])
+            wrench.torque_body.y = float(actuatorWrench["torque_body"][1])
+            wrench.torque_body.z = float(actuatorWrench["torque_body"][2])
+            self.actuatorWrenchPub.publish(wrench)
+
+        disturbanceTruth = state.get("disturbance_truth")
+        if disturbanceTruth is not None:
+            truth = ActuatorWrench()
+            truth.header.stamp = stamp
+            truth.header.frame_id = self.odomFrame
+            truth.force_world.x = float(disturbanceTruth["force_world"][0])
+            truth.force_world.y = float(disturbanceTruth["force_world"][1])
+            truth.force_world.z = float(disturbanceTruth["force_world"][2])
+            truth.torque_body.x = float(disturbanceTruth["torque_body"][0])
+            truth.torque_body.y = float(disturbanceTruth["torque_body"][1])
+            truth.torque_body.z = float(disturbanceTruth["torque_body"][2])
+            self.wrenchTruthPub.publish(truth)
 
         transform = TransformStamped()
         transform.header.stamp = stamp

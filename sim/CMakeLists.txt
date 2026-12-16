@@ -259,6 +259,13 @@ if(TARGET arc::arc_grasp_mpc AND TARGET arc::arc_grasp_mpc_underactuated)
     arc::arc_grasp_mpc_underactuated
     ${PCL_LIBRARIES}
   )
+  if(TARGET arc::arc_wrench_mhe)
+    target_link_libraries(grasp_node arc::arc_wrench_mhe)
+    target_compile_definitions(grasp_node PRIVATE ARC_HAVE_WRENCH_MHE=1)
+  elseif(TARGET arc::wrench_mhe)
+    target_link_libraries(grasp_node arc::wrench_mhe)
+    target_compile_definitions(grasp_node PRIVATE ARC_HAVE_WRENCH_MHE=1)
+  endif()
   target_link_options(grasp_node PRIVATE "-Wl,--disable-new-dtags")
   set_target_properties(grasp_node PROPERTIES
     BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib"

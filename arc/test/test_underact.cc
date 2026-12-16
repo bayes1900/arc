@@ -87,6 +87,34 @@ TEST(UnderactTest, ExternalForceChangesThrust) {
     EXPECT_NEAR(command.thrust, nominalThrust, 2.0);
 }
 
+TEST(UnderactTest, ArmReactionTorqueChangesCommandTorque) {
+    arc::UnderAct mpc;
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::UamKinematics kinematics;
+    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::MpcReference reference = hoverReference(state, ee);
+
+    arc::UamCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    const double nominalTorque = command.torque.y();
+
+    mpc.setArmReactionTorque(arc::Vec3d(0.0, 1.0, 0.0));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_LT(command.torque.y(), nominalTorque - 0.1);
+
+    mpc.setArmReactionTorque(arc::Vec3d::Zero());
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_NEAR(command.torque.y(), nominalTorque, 0.3);
+}
+
 TEST(UnderactTest, TiltCommandRespectsLimits) {
     arc::UnderAct mpc;
     if (!mpc.initialize()) {

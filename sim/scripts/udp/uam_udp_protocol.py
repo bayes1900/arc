@@ -28,6 +28,8 @@ def encodeState(
     gripper,
     objectPose=None,
     seq=0,
+    actuatorWrench=None,
+    disturbanceTruth=None,
 ):
     state = {
         "type": "state",
@@ -45,6 +47,16 @@ def encodeState(
         state["object"] = {
             "position": [float(v) for v in objectPose["position"]],
             "orientation": [float(v) for v in objectPose["orientation"]],
+        }
+    if actuatorWrench is not None:
+        state["actuator_wrench"] = {
+            "force_world": [float(v) for v in actuatorWrench["force_world"]],
+            "torque_body": [float(v) for v in actuatorWrench["torque_body"]],
+        }
+    if disturbanceTruth is not None:
+        state["disturbance_truth"] = {
+            "force_world": [float(v) for v in disturbanceTruth["force_world"]],
+            "torque_body": [float(v) for v in disturbanceTruth["torque_body"]],
         }
     return json.dumps(state).encode("utf-8")
 
@@ -153,6 +165,8 @@ class UdpStateSender:
         gripper,
         objectPose=None,
         seq=0,
+        actuatorWrench=None,
+        disturbanceTruth=None,
     ):
         self.socket.sendto(
             encodeState(
@@ -166,6 +180,8 @@ class UdpStateSender:
                 gripper,
                 objectPose,
                 seq,
+                actuatorWrench,
+                disturbanceTruth,
             ),
             self.address,
         )

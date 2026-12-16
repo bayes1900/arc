@@ -51,12 +51,9 @@ public:
         const Vec3d positionNew = positionOld + params_.positionGain * (positionMeasurement - positionOld);
         const Vec3d velocityRaw = (positionNew - filtered_.pose.translation()) / dt;
         Vec3d velocityNew = filtered_.linearVelocity + params_.velocityGain * (velocityRaw - filtered_.linearVelocity);
-        if (params_.measurementVelocityGain > 0.0
-            && measurement.linearVelocity.allFinite()
-            && measurement.linearVelocity.norm() > 1e-6
-            && measurement.linearVelocity.norm() <= params_.maxLinearVelocity) {
-            velocityNew += params_.measurementVelocityGain
-                * (measurement.linearVelocity - velocityNew);
+        if (params_.measurementVelocityGain > 0.0 && measurement.linearVelocity.allFinite()
+            && measurement.linearVelocity.norm() > 1e-6 && measurement.linearVelocity.norm() <= params_.maxLinearVelocity) {
+            velocityNew += params_.measurementVelocityGain * (measurement.linearVelocity - velocityNew);
         }
         if (velocityNew.norm() > params_.maxLinearVelocity) {
             velocityNew = params_.maxLinearVelocity * velocityNew.normalized();
@@ -67,12 +64,9 @@ public:
         orientationNew.normalize();
         const Vec3d angularVelocityRaw = misc::rotationError(measurement.pose.linear(), orientationOld.toRotationMatrix()) / dt;
         Vec3d angularVelocityNew = filtered_.angularVelocity + params_.angularVelocityGain * (angularVelocityRaw - filtered_.angularVelocity);
-        if (params_.measurementVelocityGain > 0.0
-            && measurement.angularVelocity.allFinite()
-            && measurement.angularVelocity.norm() > 1e-6
-            && measurement.angularVelocity.norm() <= params_.maxAngularVelocity) {
-            angularVelocityNew += params_.measurementVelocityGain
-                * (measurement.angularVelocity - angularVelocityNew);
+        if (params_.measurementVelocityGain > 0.0 && measurement.angularVelocity.allFinite()
+            && measurement.angularVelocity.norm() > 1e-6 && measurement.angularVelocity.norm() <= params_.maxAngularVelocity) {
+            angularVelocityNew += params_.measurementVelocityGain * (measurement.angularVelocity - angularVelocityNew);
         }
         if (angularVelocityNew.norm() > params_.maxAngularVelocity) {
             angularVelocityNew = params_.maxAngularVelocity * angularVelocityNew.normalized();

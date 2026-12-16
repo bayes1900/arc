@@ -39,7 +39,8 @@ sys.path.insert(0, str(REPO_ROOT / "sim" / "scripts"))
 from common.cleanup_stale_experiment import cleanupStaleExperiment
 
 import rclpy
-from arcmsgs.msg import GraspCommand, GraspState, UamCommand
+from arcmsgs.msg import (
+    ActuatorWrench, GraspCommand, GraspState, UamCommand, WrenchEstimate)
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -102,6 +103,8 @@ class TrialRecorder(Node):
         self.transitions = []
         self.truthStamps = []
         self.truthPoses = []
+        self.wrenchSamples = deque(maxlen=8000)
+        self.wrenchTruth = deque(maxlen=8000)
 
         self.create_subscription(Odometry, "/odom_world", self.onOdom, 20)
         self.create_subscription(
@@ -111,9 +114,34 @@ class TrialRecorder(Node):
             UamCommand, "/control/uam_cmd", self.onCommand, 20)
         self.create_subscription(
             Detection3DArray, "/tracking/output", self.onDetection, 20)
+        self.create_subscription(
+            WrenchEstimate, "/grasp/wrench", self.onWrenchEstimate, 50)
+        self.create_subscription(
+            ActuatorWrench, "/sim/wrench_truth", self.onWrenchTruth, 50)
         self.commandPublisher = self.create_publisher(
             GraspCommand, "/grasp/command", 10)
         self.create_timer(0.05, self.tick)
+
+    def onWrenchEstimate(self, message):
+        stamp = float(message.header.stamp.sec) + 1e-9 * float(
+            message.header.stamp.nanosec)
+        self.wrenchSamples.append((
+            stamp,
+            (float(message.force_world.x), float(message.force_world.y),
+             float(message.force_world.z)),
+            (float(message.torque_body.x), float(message.torque_body.y),
+             float(message.torque_body.z)),
+            bool(message.valid)))
+
+    def onWrenchTruth(self, message):
+        stamp = float(message.header.stamp.sec) + 1e-9 * float(
+            message.header.stamp.nanosec)
+        self.wrenchTruth.append((
+            stamp,
+            (float(message.force_world.x), float(message.force_world.y),
+             float(message.force_world.z)),
+            (float(message.torque_body.x), float(message.torque_body.y),
+             float(message.torque_body.z))))
 
     def onOdom(self, message):
         now = time.monotonic()
@@ -290,7 +318,59 @@ class TrialRecorder(Node):
             return False
         return self.objectRise() >= self.minObjectRise
 
+    def wrenchMetrics(self):
+        samples = [item for item in self.wrenchSamples if item[3]]
+        truths = sorted(self.wrenchTruth)
+        if not samples or not truths:
+            return {
+                "wrench_samples": 0,
+                "wrench_force_rms": None,
+                "wrench_torque_rms": None,
+                "wrench_max_force_error": None,
+            }
+        truthStamps = [item[0] for item in truths]
+        forceErrors = []
+        torqueErrors = []
+        for stamp, force, torque, _ in samples:
+            index = bisect.bisect_left(truthStamps, stamp)
+            candidates = []
+            if index < len(truths):
+                candidates.append(truths[index])
+            if index > 0:
+                candidates.append(truths[index - 1])
+            if not candidates:
+                continue
+            nearest = min(candidates, key=lambda item: abs(item[0] - stamp))
+            if abs(nearest[0] - stamp) > 0.05:
+                continue
+            truthForce = nearest[1]
+            truthTorque = nearest[2]
+            forceNorm = math.sqrt(sum(value * value for value in truthForce))
+            torqueNorm = math.sqrt(sum(value * value for value in truthTorque))
+            if forceNorm < 0.2 and torqueNorm < 0.02:
+                continue
+            forceErrors.append(math.sqrt(sum(
+                (force[i] - truthForce[i]) ** 2 for i in range(3))))
+            torqueErrors.append(math.sqrt(sum(
+                (torque[i] - truthTorque[i]) ** 2 for i in range(3))))
+        if not forceErrors:
+            return {
+                "wrench_samples": 0,
+                "wrench_force_rms": None,
+                "wrench_torque_rms": None,
+                "wrench_max_force_error": None,
+            }
+        return {
+            "wrench_samples": len(forceErrors),
+            "wrench_force_rms": math.sqrt(
+                sum(value * value for value in forceErrors) / len(forceErrors)),
+            "wrench_torque_rms": math.sqrt(
+                sum(value * value for value in torqueErrors) / len(torqueErrors)),
+            "wrench_max_force_error": max(forceErrors),
+        }
+
     def summarize(self, reason):
+        metrics = self.wrenchMetrics()
         return {
             "started": self.started,
             "finished": self.finished,
@@ -318,6 +398,7 @@ class TrialRecorder(Node):
             "max_position_error": self.maxPositionError,
             "max_orientation_error": self.maxOrientationError,
             "transitions": self.transitions,
+            **metrics,
         }
 
 
@@ -480,6 +561,17 @@ class TrialRunner:
                 "--use-command-torque",
                 "--no-stabilize",
             ])
+        if self.config.disturbanceForce is not None:
+            plantArgs.extend([
+                "--disturbance-force",
+                *[str(value) for value in self.config.disturbanceForce],
+                "--disturbance-torque",
+                *[str(value) for value in self.config.disturbanceTorque],
+                "--disturbance-start", str(self.config.disturbanceStart),
+                "--disturbance-duration", str(self.config.disturbanceDuration),
+                "--disturbance-mode", self.config.disturbanceMode,
+                "--disturbance-sine-hz", str(self.config.disturbanceSineHz),
+            ])
         quotedArgs = " ".join(shlex.quote(value) for value in plantArgs)
         parts = [
             "source /sandbox/ame/tools/anaconda3/etc/profile.d/conda.sh",
@@ -600,6 +692,14 @@ class TrialRunner:
         result["seed"] = self.config.seed + self.trialIndex - 1
         result["solve_time_avg_ms"], result["solve_time_max_ms"] = \
             self.readSolveStats()
+        if self.config.wrenchEst:
+            forceRms = result.get("wrench_force_rms")
+            torqueRms = result.get("wrench_torque_rms")
+            result["estimation_pass"] = (
+                forceRms is not None and torqueRms is not None
+                and forceRms <= self.config.wrenchForceRmsMax
+                and torqueRms <= self.config.wrenchTorqueRmsMax)
+            result["success"] = bool(result["success"]) and result["estimation_pass"]
         result["plant_tail"] = (
             self.plantProcess.tail() if self.plantProcess is not None else "")
         result["ros_tail"] = (
@@ -651,6 +751,19 @@ class RegressionConfig:
         self.sensorDropImuStart = float(args.sensor_drop_imu_start)
         self.sensorDropImuDuration = float(args.sensor_drop_imu_duration)
         self.detectionDelay = float(args.detection_delay)
+        self.disturbanceForce = (
+            [float(value) for value in args.disturbance_force]
+            if args.disturbance_force is not None else None)
+        self.disturbanceTorque = (
+            [float(value) for value in args.disturbance_torque]
+            if args.disturbance_torque is not None else [0.0, 0.0, 0.0])
+        self.disturbanceStart = float(args.disturbance_start)
+        self.disturbanceDuration = float(args.disturbance_duration)
+        self.disturbanceMode = str(args.disturbance_mode)
+        self.disturbanceSineHz = float(args.disturbance_sine_hz)
+        self.wrenchEst = bool(args.wrench_est)
+        self.wrenchForceRmsMax = float(args.wrench_force_rms_max)
+        self.wrenchTorqueRmsMax = float(args.wrench_torque_rms_max)
         self.px4SetpointPort = int(args.px4_setpoint_port)
         self.px4MotorPort = int(args.px4_motor_port)
         self.px4BuildDir = Path(args.px4_build_dir)
@@ -954,6 +1067,25 @@ def parseArgs():
     parser.add_argument("--px4-airframe", default="none_quad_scorpion")
     parser.add_argument("--px4-arm-delay", type=float, default=3.0)
     parser.add_argument("--px4-log", default="/tmp/px4_hil.log")
+    parser.add_argument(
+        "--disturbance-force", type=float, nargs=3, default=None,
+        help="constant/step/sine external force in world frame")
+    parser.add_argument(
+        "--disturbance-torque", type=float, nargs=3, default=None,
+        help="constant/step/sine external torque in body frame")
+    parser.add_argument("--disturbance-start", type=float, default=0.0)
+    parser.add_argument(
+        "--disturbance-duration", type=float, default=0.0,
+        help="disturbance duration in sim seconds; 0 means until the end")
+    parser.add_argument(
+        "--disturbance-mode", choices=["constant", "step", "sine"],
+        default="step")
+    parser.add_argument("--disturbance-sine-hz", type=float, default=0.5)
+    parser.add_argument(
+        "--wrench-est", action="store_true", default=False,
+        help="require wrench estimate RMS to stay below the thresholds")
+    parser.add_argument("--wrench-force-rms-max", type=float, default=1.5)
+    parser.add_argument("--wrench-torque-rms-max", type=float, default=0.3)
     return parser.parse_args()
 
 

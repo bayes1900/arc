@@ -75,6 +75,64 @@ TEST(FullyActTest, SequenceSolveUsesNodeGrid) {
     EXPECT_TRUE(command.joint.allFinite());
 }
 
+TEST(FullyActTest, DisturbanceEstimateReducesThrustDemand) {
+    arc::FullyActOptions options;
+    arc::FullyAct mpc(options);
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d::Zero();
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d::Zero();
+
+    const arc::UamKinematics kinematics;
+    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    arc::MpcReference reference;
+    reference.eePosition = ee.position;
+    reference.eeOrientation = ee.orientation;
+    reference.joint = state.jointPosition;
+    reference.basePosition = state.position;
+
+    arc::WrenchEstimate estimate;
+    estimate.valid = true;
+    estimate.forceWorld = arc::Vec3d(0.0, 0.0, -0.5 * options.mass * options.gravity);
+    mpc.setDisturbanceEstimate(estimate);
+
+    arc::UamCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_NEAR(command.force.z(), 1.5 * options.mass * options.gravity, 3.0);
+}
+
+TEST(FullyActTest, ArmReactionTorqueChangesCommandTorque) {
+    arc::FullyAct mpc;
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d::Zero();
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d::Zero();
+
+    const arc::UamKinematics kinematics;
+    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    arc::MpcReference reference;
+    reference.eePosition = ee.position;
+    reference.eeOrientation = ee.orientation;
+    reference.joint = state.jointPosition;
+    reference.basePosition = state.position;
+
+    arc::UamCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    const double nominalTorque = command.torque.x();
+
+    mpc.setArmReactionTorque(arc::Vec3d(0.5, 0.0, 0.0));
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_LT(command.torque.x(), nominalTorque - 0.05);
+}
+
 TEST(FullyActTest, ResetClearsSolver) {
     arc::FullyAct mpc;
     if (!mpc.initialize()) {

@@ -21,30 +21,21 @@ public:
     void setField(const ObstacleField* field) {
         field_ = field;
     }
-
     void setBand(double band) {
         band_ = std::max(1e-3, band);
     }
-
     void setExclusion(const Vec3d& center, double radius) {
         exclusionCenter_ = center;
         exclusionRadius_ = std::max(0.0, radius);
         hasExclusion_ = exclusionRadius_ > 0.0 && center.allFinite();
     }
-
     void clearExclusion() {
         hasExclusion_ = false;
     }
-
     bool enabled() const {
         return field_ != nullptr && field_->ready();
     }
-
-    bool sample(
-        const Vec3d& position,
-        Vec4d& linearization,
-        double& distance
-    ) const {
+    bool sample(const Vec3d& position, Vec4d& linearization, double& distance) const {
         distance = band_;
         linearization = Vec4d(band_, 0.0, 0.0, 0.0);
         if (!enabled() || !position.allFinite()) {
@@ -66,8 +57,7 @@ public:
             gradient.setZero();
         }
         distance = clipped;
-        linearization = Vec4d(
-            clipped, gradient.x(), gradient.y(), gradient.z());
+        linearization = Vec4d(clipped, gradient.x(), gradient.y(), gradient.z());
         return true;
     }
 

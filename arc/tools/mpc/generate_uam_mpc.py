@@ -103,7 +103,14 @@ def buildOcp():
     eeQuatRef = ca.MX.sym("ee_quat_ref", 4)
     armRef = ca.MX.sym("arm_ref", 4)
     basePosRef = ca.MX.sym("base_pos_ref", 3)
-    parameter = ca.vertcat(eePosRef, eeQuatRef, armRef, uPrev, basePosRef)
+    massParam = ca.MX.sym("mass", 1)
+    inertiaParam = ca.MX.sym("inertia", 3)
+    comParam = ca.MX.sym("com", 3)
+    fExtW = ca.MX.sym("f_ext_w", 3)
+    tauExtB = ca.MX.sym("tau_ext_b", 3)
+    parameter = ca.vertcat(
+        eePosRef, eeQuatRef, armRef, uPrev, basePosRef,
+        massParam, inertiaParam, comParam, fExtW, tauExtB)
 
     basePosition = x[0:3]
     velocity = x[3:6]
@@ -115,11 +122,14 @@ def buildOcp():
     torque = u[3:6]
     jointCommand = u[6:10]
 
+    rotation = rpyToRot(baseEuler)
+    gravityBody = rotation.T @ ca.DM(GRAVITY)
+    tauGravity = ca.cross(comParam, massParam * gravityBody)
     xDot = ca.vertcat(
         velocity,
-        force / mass + ca.DM(GRAVITY),
+        (force + fExtW) / massParam + ca.DM(GRAVITY),
         angularVelocity,
-        ca.vertcat(torque[0] / inertia[0], torque[1] / inertia[1], torque[2] / inertia[2]),
+        (torque + tauExtB + tauGravity) / inertiaParam,
         (jointCommand - joint) * 12.0,
     )
 

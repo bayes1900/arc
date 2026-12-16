@@ -117,6 +117,68 @@ grasp_node:
     wrench_est_torque_limit: 2.0
     wrench_est_force_rate_limit: 20.0
     wrench_est_torque_rate_limit: 5.0
+    wrench_est_backend: mhe
+    actuator_wrench_enabled: true
+    actuator_wrench_topic: actuator/wrench
+    actuator_wrench_timeout: 0.05
+    wrench_mhe_max_failures: 5
+    wrench_mhe_max_solve_time_ms: 20.0
+    wrench_mhe_covariance_adaptive: true
+    wrench_mhe_initial_force_variance: 0.02
+    wrench_mhe_initial_torque_variance: 10.0
+    wrench_mhe_process_force_std: 1.0
+    wrench_mhe_process_torque_std: 0.1
+    wrench_mhe_measurement_force_std: 0.316
+    wrench_mhe_measurement_omega_std: 0.316
+    wrench_mhe_arrival_variance_min: 1.0e-6
+    wrench_mhe_arrival_variance_max: 1.0e6
+    arm_reaction_enabled: true
+    arm_reaction_gain: 1.0
+    arm_link1_mass: 0.0946513
+    arm_link1_com_x: -0.00060232
+    arm_link1_com_y: 0.0
+    arm_link1_com_z: -0.0274497
+    arm_link1_inertia_x: 2.57694e-5
+    arm_link1_inertia_y: 2.97780e-5
+    arm_link1_inertia_z: 1.58211e-5
+    arm_link2_mass: 0.153398
+    arm_link2_com_x: -0.00787947
+    arm_link2_com_y: -0.101518
+    arm_link2_com_z: 0.0185966
+    arm_link2_inertia_x: 2.45379e-4
+    arm_link2_inertia_y: 3.77583e-5
+    arm_link2_inertia_z: 2.49521e-4
+    arm_link3_mass: 0.138295
+    arm_link3_com_x: -8.96112e-7
+    arm_link3_com_y: -0.0904166
+    arm_link3_com_z: 0.0194766
+    arm_link3_inertia_x: 1.82884e-4
+    arm_link3_inertia_y: 2.32947e-5
+    arm_link3_inertia_z: 1.75198e-4
+    arm_link4_mass: 0.248342
+    arm_link4_com_x: -0.00606643
+    arm_link4_com_y: 0.0464541
+    arm_link4_com_z: 0.0189951
+    arm_link4_inertia_x: 8.58285e-4
+    arm_link4_inertia_y: 8.50359e-4
+    arm_link4_inertia_z: 1.31958e-4
+    arm_joint1_viscous_friction: 0.01
+    arm_joint2_viscous_friction: 0.01
+    arm_joint3_viscous_friction: 0.01
+    arm_joint4_viscous_friction: 0.01
+    arm_joint1_coulomb_friction: 0.005
+    arm_joint2_coulomb_friction: 0.005
+    arm_joint3_coulomb_friction: 0.005
+    arm_joint4_coulomb_friction: 0.005
+    arm_joint_coulomb_epsilon: 0.001
+    arm_joint1_kp: 50.0
+    arm_joint2_kp: 50.0
+    arm_joint3_kp: 50.0
+    arm_joint4_kp: 50.0
+    arm_joint1_kd: 1.0
+    arm_joint2_kd: 1.0
+    arm_joint3_kd: 1.0
+    arm_joint4_kd: 1.0
     joint_names:
       - arm_link1_yaw_joint
       - arm_link2_pitch_joint

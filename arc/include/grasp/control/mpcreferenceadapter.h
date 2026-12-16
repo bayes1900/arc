@@ -12,13 +12,9 @@ public:
         : grasp_(grasp)
     {}
 
-    MpcReferenceSequence buildSequence(
-        const TaskTrajectory& trajectory,
-        const Vec4d& preferredJoint
-    ) const {
+    MpcReferenceSequence buildSequence(const TaskTrajectory& trajectory, const Vec4d& preferredJoint) const {
         MpcReferenceSequence sequence;
-        const int count = std::max(
-            1, std::min(trajectory.count, kMpcHorizon + 1));
+        const int count = std::max(1, std::min(trajectory.count, kMpcHorizon + 1));
         for (int i = 0; i < count; ++ i) {
             const ToolWaypoint& tool = trajectory.toolWaypoints[i];
             const BaseAnchor& base = trajectory.baseAnchors[i];

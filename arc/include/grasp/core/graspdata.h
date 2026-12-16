@@ -82,8 +82,7 @@ struct MpcReference {
     double avoidanceClearance{0.0};
 };
 
-using MpcReferenceSequence =
-    std::array<MpcReference, kMpcHorizon + 1>;
+using MpcReferenceSequence = std::array<MpcReference, kMpcHorizon + 1>;
 
 struct UamCommand {
     uint8_t mode{0};

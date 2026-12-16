@@ -56,6 +56,22 @@ TEST(WrenchEstimatorTest, CalibratesAtRestAndOutputsForce) {
     EXPECT_NEAR(estimate.forceWorld.z(), 1.0, 1e-6);
 }
 
+TEST(WrenchEstimatorTest, RawForceTracksPseudoMeasurement) {
+    arc::WrenchEstimator estimator(makeParams());
+    const arc::UamCommand command = hoverCommand();
+    arc::UamState state = makeState(0.0);
+    estimator.update(state, command, 0.1, false);
+    EXPECT_FALSE(estimator.rawValid());
+    state.stamp = 0.1;
+    estimator.update(state, command, 0.1, false);
+    EXPECT_TRUE(estimator.rawValid());
+    EXPECT_NEAR(estimator.rawForce().z(), 0.0, 1e-6);
+    state.stamp = 0.2;
+    state.velocity.z() = 0.1;
+    estimator.update(state, command, 0.1, false);
+    EXPECT_NEAR(estimator.rawForce().z(), 1.0, 1e-6);
+}
+
 TEST(WrenchEstimatorTest, DisabledProducesInvalidEstimate) {
     arc::WrenchEstimatorParams params = makeParams();
     params.enabled = false;

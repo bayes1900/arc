@@ -37,6 +37,9 @@ Published topics:
 
 - `odom_world` (`nav_msgs/Odometry`)
 - `joint_states` (`sensor_msgs/JointState`)
+- `actuator/wrench` (`arcmsgs/ActuatorWrench`) — actual rotor force (world) and
+  torque (body) from the plant
+- `sim/wrench_truth` (`arcmsgs/ActuatorWrench`) — injected disturbance truth
 - TF `world -> base_link`
 
 Subscribed topic:
@@ -74,6 +77,11 @@ while simulation_app.is_running():
         jointPosition=arm_joint_positions,
         jointVelocity=arm_joint_velocities,
         gripper=gripper_position,
+        actuatorWrench={
+            "force_world": net_rotor_force_world,
+            "torque_body": net_rotor_torque_body,
+        },
+        disturbanceTruth=injected_disturbance_or_None,
     )
 ```
 
@@ -184,6 +192,45 @@ Useful options:
 - `--run-seconds`: timeout after START, default 75 s
 - `--startup-timeout`: timeout while waiting for the plant, default 240 s
 - `--seed`: base seed, trial `i` uses `seed + i`
+
+## Wrench estimation and disturbance regression
+
+`grasp_node` can use the analytic estimator or the 17-state acados MHE. The MHE
+is enabled with `wrench_est_backend: mhe` and falls back to the analytic
+estimator when the solver is unavailable or keeps failing.
+
+Monitoring topics:
+
+- `grasp/wrench` (`arcmsgs/WrenchEstimate`) — applied estimate, `backend=0`
+  analytic, `backend=1` MHE, plus solver time and validity
+- `actuator/wrench` — measured rotor wrench used as the estimator input
+- `sim/wrench_truth` — disturbance injected by the plant
+
+Inject a step force (world frame) during regression:
+
+```bash
+/usr/bin/python3 sim/scripts/tools/run_regression.py --trials 3 \
+  --config bringup/config/grasp_fast.yaml \
+  --disturbance-force 4 0 -2 --disturbance-mode step \
+  --disturbance-start 8 --disturbance-duration 12 \
+  --wrench-est --wrench-force-rms-max 1.5
+```
+
+Inject a sine torque (body frame):
+
+```bash
+/usr/bin/python3 sim/scripts/tools/run_regression.py --trials 3 \
+  --config bringup/config/grasp_fast.yaml \
+  --disturbance-torque 0.3 0 0 --disturbance-mode sine \
+  --disturbance-sine-hz 0.5 --disturbance-start 2 --disturbance-duration 20 \
+  --wrench-est --wrench-torque-rms-max 0.2
+```
+
+Standard plant flags are `--disturbance-force FX FY FZ`,
+`--disturbance-torque TX TY TZ`, `--disturbance-start`,
+`--disturbance-duration`, `--disturbance-mode {constant,step,sine}` and
+`--disturbance-sine-hz`. See `doc/wrench_estimation.md` for the full model,
+arm parameters, covariance adaptation and hardware integration notes.
 
 ## Bag recording
 

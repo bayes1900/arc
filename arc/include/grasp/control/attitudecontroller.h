@@ -27,7 +27,6 @@ public:
     const AttitudeControllerParams& params() const {
         return params_;
     }
-
     AttitudeSetpoint compute(const Vec3d& forceWorld, double yaw) const {
         AttitudeSetpoint setpoint;
         if (!forceWorld.allFinite() || forceWorld.norm() < params_.minForceNorm) {
@@ -43,8 +42,7 @@ public:
             } else {
                 horizontal.normalize();
             }
-            b3 = horizontal * std::sin(params_.maxTilt)
-                + Vec3d(0.0, 0.0, std::cos(params_.maxTilt));
+            b3 = horizontal * std::sin(params_.maxTilt) + Vec3d(0.0, 0.0, std::cos(params_.maxTilt));
         }
 
         Vec3d b1(std::cos(yaw), std::sin(yaw), 0.0);
@@ -63,8 +61,7 @@ public:
 
         setpoint.orientation = Eigen::Quaterniond(rotation);
         setpoint.orientation.normalize();
-        setpoint.thrust = misc::clampValue(
-            forceWorld.dot(b3), params_.minThrust, params_.maxThrust);
+        setpoint.thrust = misc::clampValue(forceWorld.dot(b3), params_.minThrust, params_.maxThrust);
         setpoint.valid = true;
         return setpoint;
     }

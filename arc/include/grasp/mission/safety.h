@@ -54,17 +54,14 @@ struct SafetyOutput {
 
 class SafetyMonitor {
 public:
-    explicit SafetyMonitor(const SafetyConfig& config = SafetyConfig(),
-        const GraspParams& grasp = GraspParams())
+    explicit SafetyMonitor(const SafetyConfig& config = SafetyConfig(), const GraspParams& grasp = GraspParams())
         : config_(config)
         , grasp_(grasp)
     {
         config_.solverHoldFailures = std::max(1, config_.solverHoldFailures);
-        config_.maxSolverFailures = std::max(
-            config_.solverHoldFailures, config_.maxSolverFailures);
+        config_.maxSolverFailures = std::max(config_.solverHoldFailures, config_.maxSolverFailures);
         config_.maxRecoveryEpisodes = std::max(1, config_.maxRecoveryEpisodes);
     }
-
     SafetyOutput tick(const SafetyInput& input) {
         if (input.emergencyStop) {
             return {SafetyAction::LAND, "emergency stop"};
@@ -90,12 +87,10 @@ public:
                     input.lioReason.empty() ? "lio degraded" : input.lioReason};
             }
         }
-        if (std::abs(input.state.orientation.toRotationMatrix()(2, 2))
-            < std::cos(config_.maxTilt)) {
+        if (std::abs(input.state.orientation.toRotationMatrix()(2, 2)) < std::cos(config_.maxTilt)) {
             return {SafetyAction::ABORT, "tilt limit"};
         }
-        if (input.clearanceValid
-            && input.clearance < config_.clearanceHoldThreshold) {
+        if (input.clearanceValid && input.clearance < config_.clearanceHoldThreshold) {
             return {SafetyAction::HOLD, "obstacle clearance"};
         }
         for (int i = 0; i < 4; ++ i) {
@@ -104,8 +99,7 @@ public:
                 return {SafetyAction::ABORT, "joint limit"};
             }
         }
-        if (input.solverStatus != 0) {
-            ++ solverFailures_;
+        if (input.solverStatus != 0) { ++ solverFailures_;
         } else {
             solverFailures_ = 0;
         }
@@ -113,8 +107,7 @@ public:
             return {SafetyAction::ABORT, "solver failure"};
         }
         if (solverFailures_ >= config_.solverHoldFailures) {
-            if (!inRecovery_) {
-                ++ recoveryEpisodes_;
+            if (!inRecovery_) { ++ recoveryEpisodes_;
                 inRecovery_ = true;
             }
             if (recoveryEpisodes_ > config_.maxRecoveryEpisodes) {
@@ -134,7 +127,6 @@ public:
         solverTimeoutHold_ = false;
         return {SafetyAction::OK, ""};
     }
-
     void reset() {
         solverFailures_ = 0;
         solverTimeoutHold_ = false;
@@ -142,7 +134,7 @@ public:
         inRecovery_ = false;
     }
 
-    private:
+private:
     SafetyConfig config_;
     GraspParams grasp_;
     int solverFailures_{0};

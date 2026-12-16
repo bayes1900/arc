@@ -8,6 +8,7 @@ the object is never attached to the tool.
 """
 
 import argparse
+import math
 import os
 import sys
 import time
@@ -51,6 +52,15 @@ parser.add_argument("--use-command-torque", action="store_true", default=False)
 parser.add_argument("--test-torque", type=float, default=0.0)
 parser.add_argument("--test-torque-y", type=float, default=0.0)
 parser.add_argument("--test-torque-z", type=float, default=0.0)
+parser.add_argument("--disturbance-force", type=float, nargs=3,
+                    default=[0.0, 0.0, 0.0])
+parser.add_argument("--disturbance-torque", type=float, nargs=3,
+                    default=[0.0, 0.0, 0.0])
+parser.add_argument("--disturbance-start", type=float, default=0.0)
+parser.add_argument("--disturbance-duration", type=float, default=0.0)
+parser.add_argument("--disturbance-mode",
+                    choices=["constant", "step", "sine"], default="constant")
+parser.add_argument("--disturbance-sine-hz", type=float, default=0.5)
 parser.add_argument("--lock-attitude", action="store_true", default=False)
 parser.add_argument("--no-lock-attitude", dest="lock_attitude", action="store_false")
 parser.add_argument("--lock-base", action="store_true", default=False)
@@ -591,6 +601,8 @@ def main():
         step = 0
         latencyTrace = os.environ.get("LATENCY_TRACE") == "1"
         stateSeq = 0
+        lastActuatorWrench = None
+        lastDisturbanceTruth = None
 
         def sendStateSnapshot():
             nonlocal stateSeq
@@ -607,6 +619,8 @@ def main():
                 gripper=float(robot.data.joint_pos[0, gripperJoints].mean().item()),
                 objectPose=None,
                 seq=stateSeq,
+                actuatorWrench=lastActuatorWrench,
+                disturbanceTruth=lastDisturbanceTruth,
             )
             if latencyTrace and stateSeq % 10 == 0:
                 print(
@@ -767,6 +781,8 @@ def main():
                             flush=True)
                 composer = robot.permanent_wrench_composer
                 composer.reset()
+                appliedForceWorld = np.asarray(forceCommand, dtype=np.float64).copy()
+                appliedTorqueBody = np.asarray(torqueCommand, dtype=np.float64).copy()
                 if px4Mode:
                     forceFrd = FrameConvention.forceEnuToBodyFrd(
                         forceCommand, rootQuat)
@@ -815,6 +831,8 @@ def main():
                             rotorPositionsCogFlu[rotorIndex], forceBody)
                         netTorqueBody += (-float(vehicle.rotorKm[rotorIndex])
                                           * thrust * axisFlu)
+                    appliedForceWorld = netForceWorld
+                    appliedTorqueBody = netTorqueBody
                     if step % 250 == 0:
                         print(
                             "PX4_WRENCH cmd_flu=%s cmd_frd=%s actual_flu=%s motors=%s"
@@ -870,6 +888,46 @@ def main():
                         force, None, positions, body_ids=[baseBody], env_ids=[0], is_global=True)
                     composer.add_forces_and_torques_index(
                         None, torque, body_ids=[baseBody], env_ids=[0], is_global=False)
+
+                lastActuatorWrench = {
+                    "force_world": appliedForceWorld.tolist(),
+                    "torque_body": appliedTorqueBody.tolist(),
+                }
+                lastDisturbanceTruth = None
+                disturbanceForce = np.asarray(
+                    args.disturbance_force, dtype=np.float64)
+                disturbanceTorque = np.asarray(
+                    args.disturbance_torque, dtype=np.float64)
+                disturbanceActive = (
+                    step * dt >= args.disturbance_start
+                    and (args.disturbance_duration <= 0.0
+                         or step * dt < args.disturbance_start + args.disturbance_duration))
+                if disturbanceActive and (
+                        np.linalg.norm(disturbanceForce) > 0.0
+                        or np.linalg.norm(disturbanceTorque) > 0.0):
+                    factor = 1.0
+                    if args.disturbance_mode == "sine":
+                        factor = math.sin(
+                            2.0 * math.pi * args.disturbance_sine_hz
+                            * (step * dt - args.disturbance_start))
+                    force = disturbanceForce * factor
+                    torque = disturbanceTorque * factor
+                    composer.add_forces_and_torques_index(
+                        torch.tensor(
+                            force, device=device,
+                            dtype=torch.float32).reshape(1, 1, 3),
+                        None, None,
+                        body_ids=[baseBody], env_ids=[0], is_global=True)
+                    composer.add_forces_and_torques_index(
+                        None,
+                        torch.tensor(
+                            torque, device=device,
+                            dtype=torch.float32).reshape(1, 1, 3),
+                        body_ids=[baseBody], env_ids=[0], is_global=False)
+                    lastDisturbanceTruth = {
+                        "force_world": force.tolist(),
+                        "torque_body": torque.tolist(),
+                    }
 
                 if object is not None and step % 100 == 0:
                     objectPos = object.data.root_pos_w[0].cpu().numpy()
@@ -1044,6 +1102,8 @@ def main():
                     gripper=float(robot.data.joint_pos[0, gripperJoints].mean().item()),
                     objectPose=objectPose if not holdForPx4 else None,
                     seq=stateSeq,
+                    actuatorWrench=lastActuatorWrench,
+                    disturbanceTruth=lastDisturbanceTruth,
                 )
                 if latencyTrace and stateSeq % 10 == 0:
                     print(

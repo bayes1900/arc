@@ -59,24 +59,20 @@ public:
         detail_.clear();
         transition_(GraspState::SEARCH, now);
     }
-
     void abort(double now, GraspResult result = GraspResult::RETRYABLE, const std::string& detail = "") {
         result_ = result;
         detail_ = detail;
         transition_(GraspState::ABORT, now);
     }
-
     void retry(double now) {
         if (attempts_ >= config_.maxRetries) {
             abort(now, GraspResult::RETRYABLE, "retry limit reached");
             return;
-        }
-        ++ attempts_;
+        } ++ attempts_;
         result_ = GraspResult::RETRYABLE;
         detail_ = "retry";
         transition_(GraspState::SEARCH, now);
     }
-
     void reset(double now) {
         targetId_ = -1;
         attempts_ = 0;
@@ -85,7 +81,6 @@ public:
         detail_.clear();
         transition_(GraspState::IDLE, now);
     }
-
     GraspMissionOutput tick(const GraspMissionInput& input) {
         if (input.mpcFault) {
             abort(input.now, GraspResult::FATAL, "mpc fault");
@@ -97,10 +92,10 @@ public:
             case GraspState::IDLE:
             case GraspState::DONE:
             case GraspState::ABORT:
-            case GraspState::RECOVER:
+            case GraspState::RECOVER: {
                 break;
-
-            case GraspState::SEARCH:
+            }
+            case GraspState::SEARCH: {
                 if (input.targetValid) {
                     targetValidSince_ = input.now;
                     transition_(GraspState::TRACK, input.now);
@@ -108,16 +103,16 @@ public:
                     abort(input.now, GraspResult::RETRYABLE, "target not found");
                 }
                 break;
-
-            case GraspState::TRACK:
+            }
+            case GraspState::TRACK: {
                 if (!input.targetValid) {
                     transition_(GraspState::SEARCH, input.now);
                 } else if (input.now - targetValidSince_ >= config_.targetStableDuration) {
                     transition_(GraspState::APPROACH_VISUAL, input.now);
                 }
                 break;
-
-            case GraspState::APPROACH_VISUAL:
+            }
+            case GraspState::APPROACH_VISUAL: {
                 if (!input.targetValid) {
                     if (input.targetAge > config_.targetLostTimeout) {
                         retry(input.now);
@@ -128,8 +123,8 @@ public:
                     retry(input.now);
                 }
                 break;
-
-            case GraspState::ALIGN:
+            }
+            case GraspState::ALIGN: {
                 if (!input.targetValid) {
                     alignedSince_ = -1.0;
                     if (input.targetAge > config_.targetLostTimeout) {
@@ -149,21 +144,20 @@ public:
                     }
                 }
                 break;
-
-            case GraspState::CLOSE:
+            }
+            case GraspState::CLOSE: {
                 if (elapsed >= config_.closeTimeout) {
                     transition_(GraspState::LIFT, input.now);
                 }
                 break;
-
-            case GraspState::LIFT:
-                if ((input.objectSecured && elapsed >= config_.minLiftDuration)
-                    || elapsed >= config_.liftDuration) {
+            }
+            case GraspState::LIFT: {
+                if ((input.objectSecured && elapsed >= config_.minLiftDuration) || elapsed >= config_.liftDuration) {
                     transition_(GraspState::VERIFY, input.now);
                 }
                 break;
-
-            case GraspState::VERIFY:
+            }
+            case GraspState::VERIFY: {
                 if (input.objectSecured) {
                     graspVerified_ = true;
                     transition_(GraspState::PLACE, input.now);
@@ -171,14 +165,14 @@ public:
                     retry(input.now);
                 }
                 break;
-
-            case GraspState::PLACE:
+            }
+            case GraspState::PLACE: {
                 if (elapsed >= config_.placeDuration) {
                     transition_(GraspState::RETREAT, input.now);
                 }
                 break;
-
-            case GraspState::RETREAT:
+            }
+            case GraspState::RETREAT: {
                 if (elapsed >= config_.retreatDuration) {
                     if (!graspVerified_) {
                         abort(input.now, GraspResult::RETRYABLE, "grasp not verified");
@@ -188,6 +182,7 @@ public:
                     transition_(GraspState::DONE, input.now);
                 }
                 break;
+            }
         }
 
         GraspMissionOutput output;
@@ -196,14 +191,8 @@ public:
         output.targetId = targetId_;
         output.detail = detail_;
         output.active = activeState_(state_);
-        output.preGrasp = config_.preGrasp && (
-            state_ == GraspState::SEARCH
-            || state_ == GraspState::TRACK
-            || state_ == GraspState::APPROACH_VISUAL);
-        if (state_ == GraspState::CLOSE
-            || state_ == GraspState::LIFT
-            || state_ == GraspState::VERIFY
-            || state_ == GraspState::PLACE) {
+        output.preGrasp = config_.preGrasp && (state_ == GraspState::SEARCH || state_ == GraspState::TRACK || state_ == GraspState::APPROACH_VISUAL);
+        if (state_ == GraspState::CLOSE || state_ == GraspState::LIFT || state_ == GraspState::VERIFY || state_ == GraspState::PLACE) {
             output.gripper = config_.gripperClosed;
         } else {
             output.gripper = config_.gripperOpen;
@@ -211,41 +200,31 @@ public:
         if (state_ == GraspState::LIFT || state_ == GraspState::VERIFY) {
             output.eeOffset.z() = config_.liftHeight;
         } else if (state_ == GraspState::PLACE) {
-            const double fraction = std::clamp(
-                elapsed / std::max(config_.placeDuration, 1e-3), 0.0, 1.0);
+            const double fraction = std::clamp(elapsed / std::max(config_.placeDuration, 1e-3), 0.0, 1.0);
             output.eeOffset.z() = config_.liftHeight * (1.0 - fraction);
         }
         return output;
     }
-
     GraspState state() const {
         return state_;
     }
-
     GraspResult result() const {
         return result_;
     }
-
     int attempts() const {
         return attempts_;
     }
-
     int targetId() const {
         return targetId_;
     }
 
 private:
     static bool activeState_(GraspState state) {
-        return state == GraspState::TRACK
-            || state == GraspState::APPROACH_VISUAL
-            || state == GraspState::ALIGN
-            || state == GraspState::CLOSE
-            || state == GraspState::LIFT
-            || state == GraspState::VERIFY
-            || state == GraspState::PLACE
-            || state == GraspState::RETREAT;
+        return state == GraspState::TRACK || state == GraspState::APPROACH_VISUAL
+            || state == GraspState::ALIGN || state == GraspState::CLOSE
+            || state == GraspState::LIFT || state == GraspState::VERIFY
+            || state == GraspState::PLACE || state == GraspState::RETREAT;
     }
-
     void transition_(GraspState state, double now) {
         state_ = state;
         stateStart_ = now;

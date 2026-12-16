@@ -249,6 +249,57 @@ if(ARC_BUILD_GRASP_MPC)
     DESTINATION include/uam_mpc_underactuated
     FILES_MATCHING PATTERN "*.h"
   )
+
+  file(GLOB_RECURSE WRENCH_MHE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/wrench_mhe/*.c")
+  list(FILTER WRENCH_MHE_SOURCES EXCLUDE REGEX "/main_.*\\.c$")
+  list(FILTER WRENCH_MHE_SOURCES EXCLUDE REGEX "/acados_sim_solver_.*\\.c$")
+
+  add_library(arc_wrench_mhe_solver STATIC ${WRENCH_MHE_SOURCES})
+  target_include_directories(arc_wrench_mhe_solver PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/wrench_mhe>
+    $<INSTALL_INTERFACE:include/wrench_mhe>
+  )
+  target_include_directories(arc_wrench_mhe_solver SYSTEM PRIVATE
+    "${ACADOS_SOURCE_DIR}/include"
+    "${ACADOS_SOURCE_DIR}/include/acados"
+    "${ACADOS_SOURCE_DIR}/include/blasfeo/include"
+    "${ACADOS_SOURCE_DIR}/include/hpipm/include"
+  )
+  target_compile_options(arc_wrench_mhe_solver PRIVATE -O3 -fPIC -w)
+  target_link_libraries(arc_wrench_mhe_solver PUBLIC
+    "${ACADOS_LIBRARY}"
+    "${BLASFEO_LIBRARY}"
+    "${HPIPM_LIBRARY}"
+    m
+  )
+
+  add_library(arc_wrench_mhe INTERFACE)
+  add_library(arc::wrench_mhe ALIAS arc_wrench_mhe)
+  target_include_directories(arc_wrench_mhe INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/acados_generated/wrench_mhe>
+    $<INSTALL_INTERFACE:include/wrench_mhe>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/acados>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/blasfeo/include>
+    $<BUILD_INTERFACE:${ACADOS_SOURCE_DIR}/include/hpipm/include>
+  )
+  target_link_libraries(arc_wrench_mhe INTERFACE
+    arc_grasp
+    arc_wrench_mhe_solver
+  )
+
+  install(TARGETS arc_wrench_mhe_solver
+    EXPORT export_arc
+    ARCHIVE DESTINATION lib
+  )
+  install(TARGETS arc_wrench_mhe
+    EXPORT export_arc
+  )
+  install(DIRECTORY third_party/acados_generated/wrench_mhe/
+    DESTINATION include/wrench_mhe
+    FILES_MATCHING PATTERN "*.h"
+  )
 endif()
 
 install(DIRECTORY include/
@@ -448,6 +499,16 @@ if(BUILD_TESTING)
     target_link_libraries(test_wrenchestimator arc_grasp)
   endif()
 
+  ament_add_gtest(test_armdynamics test/test_armdynamics.cc)
+  if(TARGET test_armdynamics)
+    target_link_libraries(test_armdynamics arc_grasp)
+  endif()
+
+  ament_add_gtest(test_actuatorwrenchsource test/test_actuatorwrenchsource.cc)
+  if(TARGET test_actuatorwrenchsource)
+    target_link_libraries(test_actuatorwrenchsource arc_grasp)
+  endif()
+
   ament_add_gtest(test_graspverifier test/test_graspverifier.cc)
   if(TARGET test_graspverifier)
     target_link_libraries(test_graspverifier arc_grasp)
@@ -473,6 +534,13 @@ if(BUILD_TESTING)
       target_link_libraries(test_underact arc_grasp_mpc arc_grasp_mpc_underactuated)
       set_target_properties(test_underact PROPERTIES BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib")
       set_tests_properties(test_underact PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${ACADOS_SOURCE_DIR}/lib")
+    endif()
+
+    ament_add_gtest(test_mhewrenchestimator test/test_mhewrenchestimator.cc)
+    if(TARGET test_mhewrenchestimator)
+      target_link_libraries(test_mhewrenchestimator arc_wrench_mhe)
+      set_target_properties(test_mhewrenchestimator PROPERTIES BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib")
+      set_tests_properties(test_mhewrenchestimator PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${ACADOS_SOURCE_DIR}/lib")
     endif()
   endif()
 endif()

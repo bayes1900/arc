@@ -36,7 +36,6 @@ public:
         secured_ = false;
         effortOk_ = false;
     }
-
     bool update(const GraspVerifierInput& input) {
         if (input.gripperPosition > config_.closedPosition) {
             reset();
@@ -69,11 +68,9 @@ public:
             riseTime_ = 0.0;
         }
 
-        secured_ = riseTime_ >= config_.stableDuration
-            && (!config_.requireEffort || effortOk_);
+        secured_ = riseTime_ >= config_.stableDuration && (!config_.requireEffort || effortOk_);
         return secured_;
     }
-
     bool secured() const {
         return secured_;
     }

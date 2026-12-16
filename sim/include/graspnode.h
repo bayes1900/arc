@@ -8,14 +8,21 @@
 #include <grasp/mission/graspverifier.h>
 #include <grasp/mission/safety.h>
 #include <grasp/perception/obstaclemap.h>
+#include <grasp/wrench/actuatorwrenchsource.h>
+#include <grasp/wrench/armdynamics.h>
 #include <grasp/wrench/wrenchestimator.h>
+#ifdef ARC_HAVE_WRENCH_MHE
+#include <grasp/wrench/mhewrenchestimator.h>
+#endif
 
+#include <arcmsgs/msg/actuator_wrench.hpp>
 #include <arcmsgs/msg/attitude_command.hpp>
 #include <arcmsgs/msg/grasp_command.hpp>
 #include <arcmsgs/msg/grasp_state.hpp>
 #include <arcmsgs/msg/lio_status.hpp>
 #include <arcmsgs/msg/target_pose.hpp>
 #include <arcmsgs/msg/uam_command.hpp>
+#include <arcmsgs/msg/wrench_estimate.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
@@ -52,14 +59,11 @@ private:
         minTargetZ_ = node_->declare_parameter<double>("min_target_z", 0.0);
         baseFrame_ = node_->declare_parameter<std::string>("base_frame", "base_link");
         worldFrame_ = node_->declare_parameter<std::string>("world_frame", "world");
-        lioStatusTopic_ = node_->declare_parameter<std::string>(
-            "lio_status_topic", "");
+        lioStatusTopic_ = node_->declare_parameter<std::string>("lio_status_topic", "");
         preGrasp_ = node_->declare_parameter<bool>("pre_grasp", true);
         mass_ = node_->declare_parameter<double>("mass", 4.3);
         hoverThrustScale_ = node_->declare_parameter<double>("hover_thrust_scale", 1.0);
         doneMpcHold_ = node_->declare_parameter<bool>("done_mpc_hold", false);
-        std::fprintf(stderr, "GRASP_PARAM done_mpc_hold=%d\n",
-            doneMpcHold_ ? 1 : 0);
 
         jointNames_ = node_->declare_parameter<std::vector<std::string>>(
             "joint_names",
@@ -79,22 +83,14 @@ private:
             node_->declare_parameter<double>("com_offset_z", -0.0438));
 
         config.hoverThrustScale = hoverThrustScale_;
-        config.hoverPositionGain = node_->declare_parameter<double>(
-            "hover_position_gain", 4.0);
-        config.hoverVelocityGain = node_->declare_parameter<double>(
-            "hover_velocity_gain", 2.0);
-        config.hoverMaxAcceleration = node_->declare_parameter<double>(
-            "hover_max_acceleration", 6.0);
-        config.hoverAttitudeGain = node_->declare_parameter<double>(
-            "hover_attitude_gain", 10.0);
-        config.hoverRateGain = node_->declare_parameter<double>(
-            "hover_rate_gain", 3.0);
-        config.hoverHoldHome = node_->declare_parameter<bool>(
-            "hover_hold_home", false);
-        config.attitudeKi = node_->declare_parameter<double>(
-            "attitude_ki", 2.0);
-        config.attitudeIntegralLimit = node_->declare_parameter<double>(
-            "attitude_integral_limit", 2.0);
+        config.hoverPositionGain = node_->declare_parameter<double>("hover_position_gain", 4.0);
+        config.hoverVelocityGain = node_->declare_parameter<double>("hover_velocity_gain", 2.0);
+        config.hoverMaxAcceleration = node_->declare_parameter<double>("hover_max_acceleration", 6.0);
+        config.hoverAttitudeGain = node_->declare_parameter<double>("hover_attitude_gain", 10.0);
+        config.hoverRateGain = node_->declare_parameter<double>("hover_rate_gain", 3.0);
+        config.hoverHoldHome = node_->declare_parameter<bool>("hover_hold_home", false);
+        config.attitudeKi = node_->declare_parameter<double>("attitude_ki", 2.0);
+        config.attitudeIntegralLimit = node_->declare_parameter<double>("attitude_integral_limit", 2.0);
         config.torqueBias = Vec3d(
             node_->declare_parameter<double>("torque_bias_x", 0.0),
             node_->declare_parameter<double>("torque_bias_y", 0.0),
@@ -112,47 +108,32 @@ private:
         for (size_t i = 0; i < 4 && i < homeJoint.size(); ++ i) {
             config.grasp.defaultJoint[static_cast<int>(i)] = homeJoint[i];
         }
-        const std::string mpcBackend = node_->declare_parameter<std::string>(
-            "mpc_backend", "underact");
-        config.mpcBackend = (mpcBackend == "underact" || mpcBackend == "underactuated")
-            ? MpcBackendKind::UnderAct
+        const std::string mpcBackend = node_->declare_parameter<std::string>("mpc_backend", "underact");
+        config.mpcBackend = (mpcBackend == "underact" || mpcBackend == "underactuated") ? MpcBackendKind::UnderAct
             : MpcBackendKind::FullyAct;
         config.underact.mass = mass_;
         config.underact.controlDt = controlDt_;
-        config.underact.maxThrust = node_->declare_parameter<double>(
-            "max_thrust", 92.0);
-        config.underact.maxTorque = node_->declare_parameter<double>(
-            "max_torque", 10.0);
-        config.underact.maxTilt = node_->declare_parameter<double>(
-            "attitude_max_tilt", 0.45);
-        config.underact.maxAngularVelocity = node_->declare_parameter<double>(
-            "mpc_max_angular_velocity", 2.0);
-        config.underact.maxWarmStartAge = node_->declare_parameter<double>(
-            "max_warm_start_age", 0.1);
-        config.underact.warmStartTrajectory = node_->declare_parameter<bool>(
-            "warm_start_trajectory", true);
-        config.underact.maxShiftStages = node_->declare_parameter<int>(
-            "max_shift_stages", 16);
-        config.underact.maxConsecutiveFailures = node_->declare_parameter<int>(
-            "max_consecutive_solver_failures", 2);
-        config.underact.coldStartQpAfterFailure = node_->declare_parameter<bool>(
-            "qp_cold_start_after_failure", true);
+        config.underact.maxThrust = node_->declare_parameter<double>("max_thrust", 92.0);
+        config.underact.maxTorque = node_->declare_parameter<double>("max_torque", 10.0);
+        config.underact.maxTilt = node_->declare_parameter<double>("attitude_max_tilt", 0.45);
+        config.underact.maxAngularVelocity = node_->declare_parameter<double>("mpc_max_angular_velocity", 2.0);
+        config.underact.maxWarmStartAge = node_->declare_parameter<double>("max_warm_start_age", 0.1);
+        config.underact.warmStartTrajectory = node_->declare_parameter<bool>("warm_start_trajectory", true);
+        config.underact.maxShiftStages = node_->declare_parameter<int>("max_shift_stages", 16);
+        config.underact.maxConsecutiveFailures = node_->declare_parameter<int>("max_consecutive_solver_failures", 2);
+        config.underact.coldStartQpAfterFailure = node_->declare_parameter<bool>("qp_cold_start_after_failure", true);
         warmUpEnabled_ = node_->declare_parameter<bool>("warmup_enabled", true);
         warmUpInterval_ = node_->declare_parameter<double>("warmup_interval", 0.05);
         warmUpMaxStateAge_ = node_->declare_parameter<double>("warmup_max_state_age", 0.1);
-        RCLCPP_INFO(
-            node_->get_logger(), "mpc_backend=%s", mpcBackend.c_str());
+        RCLCPP_INFO(node_->get_logger(), "mpc_backend=%s", mpcBackend.c_str());
         config.minBaseHeight = node_->declare_parameter<double>("min_base_height", 0.3);
-        config.hoverHomeEnabled = node_->declare_parameter<bool>(
-            "hover_home_enabled", false);
+        config.hoverHomeEnabled = node_->declare_parameter<bool>("hover_home_enabled", false);
         config.hoverHome = Vec3d(
             node_->declare_parameter<double>("hover_home_x", 0.0),
             node_->declare_parameter<double>("hover_home_y", 0.0),
             node_->declare_parameter<double>("hover_home_z", 0.0));
-        config.mpcRetryLimit = node_->declare_parameter<int>(
-            "mpc_retry_limit", 20);
-        config.recoveryTimeout = node_->declare_parameter<double>(
-            "recovery_timeout", 3.0);
+        config.mpcRetryLimit = node_->declare_parameter<int>("mpc_retry_limit", 20);
+        config.recoveryTimeout = node_->declare_parameter<double>("recovery_timeout", 3.0);
         config.graspOffset = misc::poseFromXyzRpy(
             Vec3d(
                 node_->declare_parameter<double>("grasp_offset_x", 0.0),
@@ -161,115 +142,79 @@ private:
             node_->declare_parameter<double>("grasp_roll", 0.0),
             node_->declare_parameter<double>("__pi__tch", 0.0),
             node_->declare_parameter<double>("grasp_yaw", 0.0));
-        config.preGraspOffset = node_->declare_parameter<double>(
-            "pre_grasp_offset", 0.12);
-        config.alignPositionTolerance = node_->declare_parameter<double>(
-            "align_position_tolerance", 0.015);
-        config.alignRotationTolerance = node_->declare_parameter<double>(
-            "align_rotation_tolerance", 0.035);
-        config.approachPositionTolerance = node_->declare_parameter<double>(
-            "approach_position_tolerance", 0.06);
-        config.approachRotationTolerance = node_->declare_parameter<double>(
-            "approach_rotation_tolerance", 0.2);
-        config.alignVerticalTolerance = node_->declare_parameter<double>(
-            "align_vertical_tolerance", 0.02);
-        config.approachVerticalTolerance = node_->declare_parameter<double>(
-            "approach_vertical_tolerance", 1.0);
-        config.lockTargetYaw = node_->declare_parameter<bool>(
-            "lock_target_yaw", false);
-        config.maxTargetAge = node_->declare_parameter<double>(
-            "max_target_age", 0.15);
+        config.preGraspOffset = node_->declare_parameter<double>("pre_grasp_offset", 0.12);
+        config.alignPositionTolerance = node_->declare_parameter<double>("align_position_tolerance", 0.015);
+        config.alignRotationTolerance = node_->declare_parameter<double>("align_rotation_tolerance", 0.035);
+        config.approachPositionTolerance = node_->declare_parameter<double>("approach_position_tolerance", 0.06);
+        config.approachRotationTolerance = node_->declare_parameter<double>("approach_rotation_tolerance", 0.2);
+        config.alignVerticalTolerance = node_->declare_parameter<double>("align_vertical_tolerance", 0.02);
+        config.approachVerticalTolerance = node_->declare_parameter<double>("approach_vertical_tolerance", 1.0);
+        config.lockTargetYaw = node_->declare_parameter<bool>("lock_target_yaw", false);
+        config.maxTargetAge = node_->declare_parameter<double>("max_target_age", 0.15);
         maxTargetAge_ = config.maxTargetAge;
-        config.baseFilterTau = node_->declare_parameter<double>(
-            "base_filter_tau", 0.0);
-        config.tracker.velocityGain = node_->declare_parameter<double>(
-            "tracker_velocity_gain", 0.3);
-        config.tracker.measurementVelocityGain = node_->declare_parameter<double>(
-            "tracker_measurement_velocity_gain", 0.0);
-        config.tracker.maxPredictionHorizon = node_->declare_parameter<double>(
-            "tracker_prediction_horizon", 0.1);
-        config.tracker.maxLinearVelocity = node_->declare_parameter<double>(
-            "tracker_max_linear_velocity", 1.0);
+        config.baseFilterTau = node_->declare_parameter<double>("base_filter_tau", 0.0);
+        config.tracker.velocityGain = node_->declare_parameter<double>("tracker_velocity_gain", 0.3);
+        config.tracker.measurementVelocityGain = node_->declare_parameter<double>("tracker_measurement_velocity_gain", 0.0);
+        config.tracker.maxPredictionHorizon = node_->declare_parameter<double>("tracker_prediction_horizon", 0.1);
+        config.tracker.maxLinearVelocity = node_->declare_parameter<double>("tracker_max_linear_velocity", 1.0);
         config.grasp.toolOffset = Vec3d(
             node_->declare_parameter<double>("tool_offset_x", 0.0110),
             node_->declare_parameter<double>("tool_offset_y", -0.0321),
             node_->declare_parameter<double>("tool_offset_z", -0.1855));
-        config.jointSpeedScale = node_->declare_parameter<double>(
-            "joint_speed_scale", 1.0);
-        config.latchTargetFollowRate = node_->declare_parameter<double>(
-            "latch_target_follow_rate", 0.1);
-        config.taskTrajectory.referenceOmega = node_->declare_parameter<double>(
-            "task_reference_omega", 5.0);
-        config.taskTrajectory.maxLinearSpeed = node_->declare_parameter<double>(
-            "task_max_linear_speed", 0.25);
-        config.taskTrajectory.maxLinearAcceleration = node_->declare_parameter<double>(
-            "task_max_linear_acceleration", 0.5);
-        config.taskTrajectory.maxAngularSpeed = node_->declare_parameter<double>(
-            "task_max_angular_speed", 0.5);
-        config.taskTrajectory.baseReferenceOmega = node_->declare_parameter<double>(
-            "task_base_reference_omega", 3.0);
-        config.taskTrajectory.maxBaseLinearSpeed = node_->declare_parameter<double>(
-            "task_base_max_linear_speed", 0.25);
-        config.taskTrajectory.maxBaseLinearAcceleration = node_->declare_parameter<double>(
-            "task_base_max_linear_acceleration", 0.5);
-        config.taskTrajectory.baseYawReferenceOmega = node_->declare_parameter<double>(
-            "task_base_yaw_reference_omega", 3.0);
-        config.taskTrajectory.maxBaseYawSpeed = node_->declare_parameter<double>(
-            "task_base_max_yaw_speed", 0.5);
-        config.taskTrajectory.maxBaseYawAcceleration = node_->declare_parameter<double>(
-            "task_base_max_yaw_acceleration", 1.0);
-        config.underact.outputFilterGain = node_->declare_parameter<double>(
-            "output_filter_gain", 0.6);
-        const bool mapEnabled = node_->declare_parameter<bool>(
-            "map_enabled", false);
+        config.jointSpeedScale = node_->declare_parameter<double>("joint_speed_scale", 1.0);
+        config.latchTargetFollowRate = node_->declare_parameter<double>("latch_target_follow_rate", 0.1);
+        config.taskTrajectory.referenceOmega = node_->declare_parameter<double>("task_reference_omega", 5.0);
+        config.taskTrajectory.maxLinearSpeed = node_->declare_parameter<double>("task_max_linear_speed", 0.25);
+        config.taskTrajectory.maxLinearAcceleration = node_->declare_parameter<double>("task_max_linear_acceleration", 0.5);
+        config.taskTrajectory.maxAngularSpeed = node_->declare_parameter<double>("task_max_angular_speed", 0.5);
+        config.taskTrajectory.baseReferenceOmega = node_->declare_parameter<double>("task_base_reference_omega", 3.0);
+        config.taskTrajectory.maxBaseLinearSpeed = node_->declare_parameter<double>("task_base_max_linear_speed", 0.25);
+        config.taskTrajectory.maxBaseLinearAcceleration = node_->declare_parameter<double>("task_base_max_linear_acceleration", 0.5);
+        config.taskTrajectory.baseYawReferenceOmega = node_->declare_parameter<double>("task_base_yaw_reference_omega", 3.0);
+        config.taskTrajectory.maxBaseYawSpeed = node_->declare_parameter<double>("task_base_max_yaw_speed", 0.5);
+        config.taskTrajectory.maxBaseYawAcceleration = node_->declare_parameter<double>("task_base_max_yaw_acceleration", 1.0);
+        config.underact.outputFilterGain = node_->declare_parameter<double>("output_filter_gain", 0.6);
+        const bool mapEnabled = node_->declare_parameter<bool>("map_enabled", false);
         GraspMapConfig mapConfig;
-        mapConfig.cloudTopic = node_->declare_parameter<std::string>(
-            "map_cloud_topic", "");
+        mapConfig.cloudTopic = node_->declare_parameter<std::string>("map_cloud_topic", "");
         mapConfig.worldFrame = worldFrame_;
-        mapConfig.updatePeriod = node_->declare_parameter<double>(
-            "map_update_period", 0.2);
-        mapConfig.maxCloudAge = node_->declare_parameter<double>(
-            "map_max_cloud_age", 0.5);
-        mapConfig.minRange = node_->declare_parameter<double>(
-            "map_min_range", 0.2);
-        mapConfig.maxRange = node_->declare_parameter<double>(
-            "map_max_range", 4.0);
-        mapConfig.minHeight = node_->declare_parameter<double>(
-            "map_min_height", -1.0);
-        mapConfig.maxHeight = node_->declare_parameter<double>(
-            "map_max_height", 2.5);
-        mapConfig.pointResolution = node_->declare_parameter<double>(
-            "map_point_resolution", 0.1);
-        mapConfig.maxPoints = node_->declare_parameter<int>(
-            "map_max_points", 2500);
-        config.obstacleAvoidanceEnabled = mapEnabled
-            && !mapConfig.cloudTopic.empty();
-        config.avoidanceClearance = node_->declare_parameter<double>(
-            "avoidance_clearance", 0.35);
-        config.avoidanceBand = node_->declare_parameter<double>(
-            "avoidance_band", 1.5);
-        config.avoidanceReplanMargin = node_->declare_parameter<double>(
-            "avoidance_replan_margin", 0.25);
-        config.avoidanceBaseOffsetLimit = node_->declare_parameter<double>(
-            "avoidance_base_offset_limit", 0.3);
-        config.avoidanceExclusionRadius = node_->declare_parameter<double>(
-            "avoidance_exclusion_radius", 0.35);
+        mapConfig.updatePeriod = node_->declare_parameter<double>("map_update_period", 0.2);
+        mapConfig.maxCloudAge = node_->declare_parameter<double>("map_max_cloud_age", 0.5);
+        mapConfig.minRange = node_->declare_parameter<double>("map_min_range", 0.2);
+        mapConfig.maxRange = node_->declare_parameter<double>("map_max_range", 4.0);
+        mapConfig.minHeight = node_->declare_parameter<double>("map_min_height", -1.0);
+        mapConfig.maxHeight = node_->declare_parameter<double>("map_max_height", 2.5);
+        mapConfig.pointResolution = node_->declare_parameter<double>("map_point_resolution", 0.1);
+        mapConfig.maxPoints = node_->declare_parameter<int>("map_max_points", 2500);
+        config.obstacleAvoidanceEnabled = mapEnabled && !mapConfig.cloudTopic.empty();
+        config.avoidanceClearance = node_->declare_parameter<double>("avoidance_clearance", 0.35);
+        config.avoidanceBand = node_->declare_parameter<double>("avoidance_band", 1.5);
+        config.avoidanceReplanMargin = node_->declare_parameter<double>("avoidance_replan_margin", 0.25);
+        config.avoidanceBaseOffsetLimit = node_->declare_parameter<double>("avoidance_base_offset_limit", 0.3);
+        config.avoidanceExclusionRadius = node_->declare_parameter<double>("avoidance_exclusion_radius", 0.35);
+        loadArmDynamicsParams_();
+        for (int i = 0; i < 4; ++ i) {
+            armJointKp_[i] = node_->declare_parameter<double>(
+                "arm_joint" + std::to_string(i + 1) + "_kp", armJointKp_[i]);
+            armJointKd_[i] = node_->declare_parameter<double>(
+                "arm_joint" + std::to_string(i + 1) + "_kd", armJointKd_[i]);
+        }
+        config.armDynamics = armDynamicsParams_;
+        config.armJointKp = armJointKp_;
+        config.armJointKd = armJointKd_;
+        config.armReactionGain = node_->declare_parameter<double>("arm_reaction_gain", 1.0);
+        config.armReactionCompensation = node_->declare_parameter<bool>("arm_reaction_enabled", true);
         controller_ = std::make_unique<GraspController>(config);
         if (!controller_->initialize()) {
             RCLCPP_ERROR(node_->get_logger(), "grasp MPC initialization failed; hover only");
         }
         if (config.obstacleAvoidanceEnabled) {
             try {
-                obstacleMap_ = std::make_unique<GraspObstacleMap>(
-                    node_, mapConfig);
+                obstacleMap_ = std::make_unique<GraspObstacleMap>(node_, mapConfig);
                 controller_->setObstacleField(obstacleMap_.get());
-                RCLCPP_INFO(
-                    node_->get_logger(), "obstacle map enabled topic=%s",
-                    mapConfig.cloudTopic.c_str());
+                RCLCPP_INFO(node_->get_logger(), "obstacle map enabled topic=%s", mapConfig.cloudTopic.c_str());
             } catch (const std::exception& error) {
-                RCLCPP_ERROR(
-                    node_->get_logger(),
-                    "obstacle map disabled: %s", error.what());
+                RCLCPP_ERROR(node_->get_logger(), "obstacle map disabled: %s", error.what());
                 controller_->setAvoidanceEnabled(false);
             }
         }
@@ -284,75 +229,94 @@ private:
         missionConfig_.targetLostTimeout = node_->declare_parameter<double>("target_lost_timeout", 0.5);
         missionConfig_.approachTimeout = node_->declare_parameter<double>("approach_timeout", 10.0);
         missionConfig_.alignTimeout = node_->declare_parameter<double>("align_timeout", 5.0);
-        missionConfig_.alignStableDuration = node_->declare_parameter<double>(
-            "align_stable_duration", 0.2);
+        missionConfig_.alignStableDuration = node_->declare_parameter<double>("align_stable_duration", 0.2);
         missionConfig_.closeTimeout = node_->declare_parameter<double>("close_timeout", 1.0);
         missionConfig_.liftDuration = node_->declare_parameter<double>("lift_duration", 1.0);
-        missionConfig_.minLiftDuration = node_->declare_parameter<double>(
-            "min_lift_duration", 0.3);
+        missionConfig_.minLiftDuration = node_->declare_parameter<double>("min_lift_duration", 0.3);
         missionConfig_.liftHeight = node_->declare_parameter<double>("lift_height", 0.05);
         missionConfig_.verifyTimeout = node_->declare_parameter<double>("verify_timeout", 1.5);
         missionConfig_.placeDuration = node_->declare_parameter<double>("place_duration", 1.0);
         missionConfig_.retreatDuration = node_->declare_parameter<double>("retreat_duration", 1.0);
         missionConfig_.maxRetries = node_->declare_parameter<int>("max_retries", 3);
-        missionConfig_.gripperOpen = node_->declare_parameter<double>(
-            "gripper_open", 1.0);
-        missionConfig_.gripperClosed = node_->declare_parameter<double>(
-            "gripper_closed", 0.0);
-        missionConfig_.gripperClosedPosition = node_->declare_parameter<double>(
-            "gripper_closed_position", 0.01);
+        missionConfig_.gripperOpen = node_->declare_parameter<double>("gripper_open", 1.0);
+        missionConfig_.gripperClosed = node_->declare_parameter<double>("gripper_closed", 0.0);
+        missionConfig_.gripperClosedPosition = node_->declare_parameter<double>("gripper_closed_position", 0.01);
         payloadMass_ = node_->declare_parameter<double>("payload_mass", 0.05);
         payloadCom_ = Vec3d(
             node_->declare_parameter<double>("payload_com_x", 0.0),
             node_->declare_parameter<double>("payload_com_y", 0.0),
             node_->declare_parameter<double>("payload_com_z", 0.0));
-        wrenchParams_.enabled = node_->declare_parameter<bool>(
-            "wrench_est_enabled", false);
+        wrenchParams_.enabled = node_->declare_parameter<bool>("wrench_est_enabled", false);
         wrenchParams_.mass = mass_;
         wrenchParams_.inertia = Vec3d(
             node_->declare_parameter<double>("wrench_est_inertia_x", 0.07511),
             node_->declare_parameter<double>("wrench_est_inertia_y", 0.09237),
             node_->declare_parameter<double>("wrench_est_inertia_z", 0.12653));
-        wrenchParams_.velocityFilterTau = node_->declare_parameter<double>(
-            "wrench_est_velocity_filter_tau", 0.04);
-        wrenchParams_.forceFilterTau = node_->declare_parameter<double>(
-            "wrench_est_force_filter_tau", 0.08);
-        wrenchParams_.torqueFilterTau = node_->declare_parameter<double>(
-            "wrench_est_torque_filter_tau", 0.12);
-        wrenchParams_.calibDuration = node_->declare_parameter<double>(
-            "wrench_est_calib_duration", 1.0);
-        wrenchParams_.calibMaxLinearSpeed = node_->declare_parameter<double>(
-            "wrench_est_calib_max_linear_speed", 0.05);
-        wrenchParams_.calibMaxAngularSpeed = node_->declare_parameter<double>(
-            "wrench_est_calib_max_angular_speed", 0.2);
-        wrenchParams_.forceThreshold = node_->declare_parameter<double>(
-            "wrench_est_force_threshold", 0.3);
-        wrenchParams_.torqueThreshold = node_->declare_parameter<double>(
-            "wrench_est_torque_threshold", 0.03);
-        wrenchParams_.forceSteepness = node_->declare_parameter<double>(
-            "wrench_est_force_steepness", 2.0);
-        wrenchParams_.torqueSteepness = node_->declare_parameter<double>(
-            "wrench_est_torque_steepness", 2.0);
-        wrenchParams_.forceLimit = node_->declare_parameter<double>(
-            "wrench_est_force_limit", 10.0);
-        wrenchParams_.torqueLimit = node_->declare_parameter<double>(
-            "wrench_est_torque_limit", 2.0);
-        wrenchParams_.forceRateLimit = node_->declare_parameter<double>(
-            "wrench_est_force_rate_limit", 20.0);
-        wrenchParams_.torqueRateLimit = node_->declare_parameter<double>(
-            "wrench_est_torque_rate_limit", 5.0);
+        wrenchParams_.velocityFilterTau = node_->declare_parameter<double>("wrench_est_velocity_filter_tau", 0.04);
+        wrenchParams_.forceFilterTau = node_->declare_parameter<double>("wrench_est_force_filter_tau", 0.08);
+        wrenchParams_.torqueFilterTau = node_->declare_parameter<double>("wrench_est_torque_filter_tau", 0.12);
+        wrenchParams_.calibDuration = node_->declare_parameter<double>("wrench_est_calib_duration", 1.0);
+        wrenchParams_.calibMaxLinearSpeed = node_->declare_parameter<double>("wrench_est_calib_max_linear_speed", 0.05);
+        wrenchParams_.calibMaxAngularSpeed = node_->declare_parameter<double>("wrench_est_calib_max_angular_speed", 0.2);
+        wrenchParams_.forceThreshold = node_->declare_parameter<double>("wrench_est_force_threshold", 0.3);
+        wrenchParams_.torqueThreshold = node_->declare_parameter<double>("wrench_est_torque_threshold", 0.03);
+        wrenchParams_.forceSteepness = node_->declare_parameter<double>("wrench_est_force_steepness", 2.0);
+        wrenchParams_.torqueSteepness = node_->declare_parameter<double>("wrench_est_torque_steepness", 2.0);
+        wrenchParams_.forceLimit = node_->declare_parameter<double>("wrench_est_force_limit", 10.0);
+        wrenchParams_.torqueLimit = node_->declare_parameter<double>("wrench_est_torque_limit", 2.0);
+        wrenchParams_.forceRateLimit = node_->declare_parameter<double>("wrench_est_force_rate_limit", 20.0);
+        wrenchParams_.torqueRateLimit = node_->declare_parameter<double>("wrench_est_torque_rate_limit", 5.0);
         wrenchEstimator_.setParams(wrenchParams_);
+        jointBias_ = config.jointBias;
+        wrenchBackend_ = node_->declare_parameter<std::string>("wrench_est_backend", "analytic");
+        actuatorWrenchEnabled_ = node_->declare_parameter<bool>("actuator_wrench_enabled", false);
+        actuatorWrenchTopic_ = node_->declare_parameter<std::string>("actuator_wrench_topic", "actuator/wrench");
+        actuatorWrenchTimeout_ = node_->declare_parameter<double>("actuator_wrench_timeout", 0.05);
+#ifdef ARC_HAVE_WRENCH_MHE
+        wrenchMheParams_.armDynamics = armDynamicsParams_;
+        wrenchMheParams_.comOffset = config.comOffset;
+        wrenchMheParams_.maxSolveTimeMs = node_->declare_parameter<double>("wrench_mhe_max_solve_time_ms", 20.0);
+        wrenchMheParams_.maxConsecutiveFailures = node_->declare_parameter<int>("wrench_mhe_max_failures", 5);
+        wrenchMheParams_.covarianceAdaptive = node_->declare_parameter<bool>("wrench_mhe_covariance_adaptive", true);
+        wrenchMheParams_.initialForceVariance = node_->declare_parameter<double>(
+            "wrench_mhe_initial_force_variance", wrenchMheParams_.initialForceVariance);
+        wrenchMheParams_.initialTorqueVariance = node_->declare_parameter<double>(
+            "wrench_mhe_initial_torque_variance", wrenchMheParams_.initialTorqueVariance);
+        wrenchMheParams_.processForceStd = node_->declare_parameter<double>(
+            "wrench_mhe_process_force_std", wrenchMheParams_.processForceStd);
+        wrenchMheParams_.processTorqueStd = node_->declare_parameter<double>(
+            "wrench_mhe_process_torque_std", wrenchMheParams_.processTorqueStd);
+        wrenchMheParams_.measurementForceStd = node_->declare_parameter<double>(
+            "wrench_mhe_measurement_force_std", wrenchMheParams_.measurementForceStd);
+        wrenchMheParams_.measurementOmegaStd = node_->declare_parameter<double>(
+            "wrench_mhe_measurement_omega_std", wrenchMheParams_.measurementOmegaStd);
+        wrenchMheParams_.arrivalVarianceMin = node_->declare_parameter<double>(
+            "wrench_mhe_arrival_variance_min", wrenchMheParams_.arrivalVarianceMin);
+        wrenchMheParams_.arrivalVarianceMax = node_->declare_parameter<double>(
+            "wrench_mhe_arrival_variance_max", wrenchMheParams_.arrivalVarianceMax);
+        if (wrenchParams_.enabled && wrenchBackend_ == "mhe") {
+            mheEstimator_ = std::make_unique<MheWrenchEstimator>(wrenchMheParams_);
+            if (!mheEstimator_->initialize()) {
+                RCLCPP_ERROR(node_->get_logger(), "wrench MHE solver unavailable, falling back to analytic estimator");
+                mheEstimator_.reset();
+            } else {
+                RCLCPP_INFO(node_->get_logger(), "wrench MHE estimator enabled");
+            }
+        }
+#else
+        if (wrenchParams_.enabled && wrenchBackend_ == "mhe") {
+            RCLCPP_WARN(node_->get_logger(), "wrench_est_backend=mhe but the MHE solver is not built, using analytic estimator");
+            wrenchBackend_ = "analytic";
+        }
+#endif
         mission_ = std::make_unique<GraspMission>(missionConfig_);
 
         GraspVerifierConfig verifierConfig;
         verifierConfig.closedPosition = missionConfig_.gripperClosedPosition;
-        verifierConfig.stableDuration = node_->declare_parameter<double>(
-            "verify_stable_duration", 0.2);
+        verifierConfig.stableDuration = node_->declare_parameter<double>("verify_stable_duration", 0.2);
         verifierConfig.minEffort = node_->declare_parameter<double>("verify_min_effort", 0.0);
-        verifierConfig.requireEffort = node_->declare_parameter<bool>(
-            "verify_require_effort", false);
-        verifierConfig.minObjectRise = node_->declare_parameter<double>(
-            "verify_min_object_rise", 0.02);
+        verifierConfig.requireEffort = node_->declare_parameter<bool>("verify_require_effort", false);
+        verifierConfig.minObjectRise = node_->declare_parameter<double>("verify_min_object_rise", 0.02);
         verifier_ = std::make_unique<GraspVerifier>(verifierConfig);
 
         SafetyConfig safetyConfig;
@@ -361,21 +325,41 @@ private:
         safetyConfig.jointTimeout = node_->declare_parameter<double>("joint_timeout", 0.05);
         safetyConfig.maxTargetAge = maxTargetAge_;
         safetyConfig.maxSolveTimeMs = node_->declare_parameter<double>("max_solve_time_ms", 20.0);
-        safetyConfig.solverHoldFailures = node_->declare_parameter<int>(
-            "solver_hold_failures", 2);
-        safetyConfig.maxSolverFailures = node_->declare_parameter<int>(
-            "max_solver_failures", 5);
-        safetyConfig.maxRecoveryEpisodes = node_->declare_parameter<int>(
-            "max_solver_recoveries", 3);
-        safetyConfig.lioHoldTimeout = node_->declare_parameter<double>(
-            "lio_hold_timeout", 0.3);
-        safetyConfig.lioAbortTimeout = node_->declare_parameter<double>(
-            "lio_abort_timeout", 5.0);
-        safetyConfig.clearanceHoldThreshold = node_->declare_parameter<double>(
-            "safety_clearance_hold", 0.06);
+        safetyConfig.solverHoldFailures = node_->declare_parameter<int>("solver_hold_failures", 2);
+        safetyConfig.maxSolverFailures = node_->declare_parameter<int>("max_solver_failures", 5);
+        safetyConfig.maxRecoveryEpisodes = node_->declare_parameter<int>("max_solver_recoveries", 3);
+        safetyConfig.lioHoldTimeout = node_->declare_parameter<double>("lio_hold_timeout", 0.3);
+        safetyConfig.lioAbortTimeout = node_->declare_parameter<double>("lio_abort_timeout", 5.0);
+        safetyConfig.clearanceHoldThreshold = node_->declare_parameter<double>("safety_clearance_hold", 0.06);
         safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig, config.grasp);
     }
-
+    void loadArmDynamicsParams_() {
+        for (int i = 0; i < 4; ++ i) {
+            const std::string prefix = "arm_link" + std::to_string(i + 1);
+            ArmLinkParams& link = armDynamicsParams_.links[i];
+            link.mass = node_->declare_parameter<double>(prefix + "_mass", link.mass);
+            link.com = Vec3d(
+                node_->declare_parameter<double>(prefix + "_com_x", link.com.x()),
+                node_->declare_parameter<double>(prefix + "_com_y", link.com.y()),
+                node_->declare_parameter<double>(prefix + "_com_z", link.com.z()));
+            link.inertia = Vec3d(
+                node_->declare_parameter<double>(prefix + "_inertia_x", link.inertia.x()),
+                node_->declare_parameter<double>(prefix + "_inertia_y", link.inertia.y()),
+                node_->declare_parameter<double>(prefix + "_inertia_z", link.inertia.z()));
+            armDynamicsParams_.viscousFriction[i] = node_->declare_parameter<double>(
+                "arm_joint" + std::to_string(i + 1) + "_viscous_friction",
+                armDynamicsParams_.viscousFriction[i]);
+            armDynamicsParams_.coulombFriction[i] = node_->declare_parameter<double>(
+                "arm_joint" + std::to_string(i + 1) + "_coulomb_friction",
+                armDynamicsParams_.coulombFriction[i]);
+        }
+        armDynamicsParams_.coulombEpsilon = node_->declare_parameter<double>(
+            "arm_joint_coulomb_epsilon", armDynamicsParams_.coulombEpsilon);
+        armDynamicsParams_.gravityWorld = Vec3d(
+            node_->declare_parameter<double>("gravity_x", 0.0),
+            node_->declare_parameter<double>("gravity_y", 0.0),
+            node_->declare_parameter<double>("gravity_z", -9.81));
+    }
     void initRos_() {
         odomSub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
             "odom_world", 20,
@@ -392,6 +376,11 @@ private:
         estopSub_ = node_->create_subscription<std_msgs::msg::Bool>(
             "safety/estop", 10,
             [this](const std_msgs::msg::Bool::SharedPtr msg) { emergencyStop_ = msg->data; });
+        if (actuatorWrenchEnabled_) {
+            actuatorWrenchSub_ = node_->create_subscription<arcmsgs::msg::ActuatorWrench>(
+                actuatorWrenchTopic_, 10,
+                [this](const arcmsgs::msg::ActuatorWrench::SharedPtr msg) { onActuatorWrench_(msg); });
+        }
         if (!lioStatusTopic_.empty()) {
             lioStatusSub_ = node_->create_subscription<arcmsgs::msg::LioStatus>(
                 lioStatusTopic_, 10,
@@ -405,29 +394,33 @@ private:
         attitudeCommandPub_ = node_->create_publisher<arcmsgs::msg::AttitudeCommand>("control/attitude_cmd", 10);
         statePub_ = node_->create_publisher<arcmsgs::msg::GraspState>("grasp/state", 10);
         eePosePub_ = node_->create_publisher<geometry_msgs::msg::PoseStamped>("grasp/ee_pose", 10);
+        wrenchEstPub_ = node_->create_publisher<arcmsgs::msg::WrenchEstimate>("grasp/wrench", 10);
 
-        controlTimer_ = node_->create_wall_timer(
-            std::chrono::duration<double>(controlDt_),
-            [this]() { controlTimerCallback_(); });
+        controlTimer_ = node_->create_wall_timer(std::chrono::duration<double>(controlDt_), [this]() { controlTimerCallback_(); });
     }
-
+    void onActuatorWrench_(const arcmsgs::msg::ActuatorWrench::SharedPtr msg) {
+        const double fallback = node_->now().seconds();
+        const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0
+            ? rclcpp::Time(msg->header.stamp).seconds() : fallback;
+        ActuatorWrenchSample sample;
+        sample.forceWorld = Vec3d(
+            msg->force_world.x, msg->force_world.y, msg->force_world.z);
+        sample.torqueBody = Vec3d(
+            msg->torque_body.x, msg->torque_body.y, msg->torque_body.z);
+        sample.stamp = stamp;
+        sample.valid = sample.forceWorld.allFinite() && sample.torqueBody.allFinite();
+        actuatorWrenchSource_.update(sample);
+    }
     void onOdom_(const nav_msgs::msg::Odometry::SharedPtr msg) {
         const auto& pose = msg->pose.pose;
         const auto& twist = msg->twist.twist;
         const Vec3d position(pose.position.x, pose.position.y, pose.position.z);
         const Vec3d velocity(twist.linear.x, twist.linear.y, twist.linear.z);
-        const Vec3d angularVelocity(
-            twist.angular.x, twist.angular.y, twist.angular.z);
-        Eigen::Quaterniond orientation(
-            pose.orientation.w, pose.orientation.x,
-            pose.orientation.y, pose.orientation.z);
-        if (!position.allFinite() || !velocity.allFinite()
-            || !angularVelocity.allFinite()
-            || !orientation.coeffs().allFinite()
-            || orientation.squaredNorm() < 1e-6) {
-            RCLCPP_WARN_THROTTLE(
-                node_->get_logger(), *node_->get_clock(), 1000,
-                "reject invalid odometry");
+        const Vec3d angularVelocity(twist.angular.x, twist.angular.y, twist.angular.z);
+        Eigen::Quaterniond orientation(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z);
+        if (!position.allFinite() || !velocity.allFinite() || !angularVelocity.allFinite()
+            || !orientation.coeffs().allFinite() || orientation.squaredNorm() < 1e-6) {
+            RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 1000, "reject invalid odometry");
             return;
         }
         orientation.normalize();
@@ -440,21 +433,16 @@ private:
         hasOdom_ = true;
         if (latencyTrace_ && (++ latencyStateCount_ % 10 == 0)) {
             const double receiveTime = node_->now().seconds();
-            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            std::fprintf(stderr,
-                "LAT STATE_CTRL t=%.9f stamp=%.9f age=%.6f\n",
-                nowNs * 1e-9, state_.stamp, receiveTime - state_.stamp);
+            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::fprintf(stderr, "LAT STATE_CTRL t=%.9f stamp=%.9f age=%.6f\n", nowNs * 1e-9, state_.stamp, receiveTime - state_.stamp);
         }
     }
-
     void onLioStatus_(const arcmsgs::msg::LioStatus::SharedPtr msg) {
         lastLioStatusReceipt_ = node_->now().seconds();
         lioStatusValid_ = msg->valid;
         lioStatusDegraded_ = msg->degraded;
         lioStatusReason_ = msg->reason;
     }
-
     void onJoint_(const sensor_msgs::msg::JointState::SharedPtr msg) {
         for (size_t i = 0; i < jointNames_.size() && i < 4; ++ i) {
             const auto it = std::find(msg->name.begin(), msg->name.end(), jointNames_[i]);
@@ -478,8 +466,7 @@ private:
         if (left != msg->name.end()) {
             const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), left));
             if (index < msg->position.size() && std::isfinite(msg->position[index])) {
-                gripperSum += msg->position[index];
-                ++ gripperCount;
+                gripperSum += msg->position[index]; ++ gripperCount;
             }
             if (index < msg->effort.size() && std::isfinite(msg->effort[index])) {
                 effortSum += msg->effort[index];
@@ -488,8 +475,7 @@ private:
         if (right != msg->name.end()) {
             const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), right));
             if (index < msg->position.size() && std::isfinite(msg->position[index])) {
-                gripperSum += msg->position[index];
-                ++ gripperCount;
+                gripperSum += msg->position[index]; ++ gripperCount;
             }
             if (index < msg->effort.size() && std::isfinite(msg->effort[index])) {
                 effortSum += msg->effort[index];
@@ -502,21 +488,17 @@ private:
         lastJointStamp_ = node_->now().seconds();
         hasJoint_ = true;
     }
-
     void onTarget_(const arcmsgs::msg::TargetPose::SharedPtr msg) {
         const double now = node_->now().seconds();
         const std::string& frameId = msg->header.frame_id;
         const bool isBaseFrame = frameId == baseFrame_;
         const bool isWorldFrame = frameId == worldFrame_;
-        if (!isBaseFrame && !isWorldFrame) {
-            ++ frameMismatchCount_;
-            if (now - lastFrameWarnTime_ > 2.0) {
-                lastFrameWarnTime_ = now;
-                std::fprintf(stderr,
-                    "TARGET_FRAME reject frame=%s expected=%s/%s total=%d\n",
-                    frameId.c_str(), baseFrame_.c_str(), worldFrame_.c_str(),
-                    frameMismatchCount_);
-            }
+        if (!isBaseFrame && !isWorldFrame) { ++ frameMismatchCount_;
+            RCLCPP_WARN_THROTTLE(
+                node_->get_logger(), *node_->get_clock(), 2000,
+                "reject target frame=%s expected=%s/%s total=%d",
+                frameId.c_str(), baseFrame_.c_str(), worldFrame_.c_str(),
+                frameMismatchCount_);
             targetReceived_ = false;
             return;
         }
@@ -524,16 +506,13 @@ private:
             targetReceived_ = false;
             return;
         }
-        const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0
-            ? rclcpp::Time(msg->header.stamp).seconds() : now;
+        const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0 ? rclcpp::Time(msg->header.stamp).seconds() : now;
         GraspTarget target;
         target.stamp = stamp;
         target.targetId = msg->target_id;
         target.pose = misc::poseFromXyzQuaternion(
             Vec3d(msg->pose.position.x, msg->pose.position.y, msg->pose.position.z),
-            Eigen::Quaterniond(
-                msg->pose.orientation.w, msg->pose.orientation.x,
-                msg->pose.orientation.y, msg->pose.orientation.z).normalized());
+            Eigen::Quaterniond(msg->pose.orientation.w, msg->pose.orientation.x, msg->pose.orientation.y, msg->pose.orientation.z).normalized());
         target.linearVelocity = Vec3d(msg->twist.linear.x, msg->twist.linear.y, msg->twist.linear.z);
         target.angularVelocity = Vec3d(msg->twist.angular.x, msg->twist.angular.y, msg->twist.angular.z);
         target.age = std::max(msg->age_s, now - stamp);
@@ -552,9 +531,7 @@ private:
             targetWasHigh_ = false;
             if (mission_ != nullptr) {
                 const GraspState missionState = mission_->state();
-                if (missionState != GraspState::IDLE
-                    && missionState != GraspState::DONE
-                    && missionState != GraspState::ABORT) {
+                if (missionState != GraspState::IDLE && missionState != GraspState::DONE && missionState != GraspState::ABORT) {
                     mission_->abort(now, GraspResult::FATAL, "object dropped");
                 }
             }
@@ -566,8 +543,7 @@ private:
         if (isBaseFrame) {
             const Mat3d rotation = state_.orientation.toRotationMatrix();
             lastTargetWorld_ = target;
-            lastTargetWorld_.pose.translation() =
-                state_.position + rotation * target.pose.translation();
+            lastTargetWorld_.pose.translation() = state_.position + rotation * target.pose.translation();
             lastTargetWorld_.pose.linear() = rotation * target.pose.linear();
         } else {
             lastTargetWorld_ = target;
@@ -585,11 +561,10 @@ private:
             }
         }
     }
-
     void onCommand_(const arcmsgs::msg::GraspCommand::SharedPtr msg) {
         const double now = node_->now().seconds();
         switch (msg->command) {
-            case arcmsgs::msg::GraspCommand::COMMAND_START:
+            case arcmsgs::msg::GraspCommand::COMMAND_START: {
                 targetWasHigh_ = false;
                 mission_->start(msg->target_id, now);
                 if (verifier_ != nullptr) {
@@ -599,7 +574,8 @@ private:
                     safetyMonitor_->reset();
                 }
                 break;
-            case arcmsgs::msg::GraspCommand::COMMAND_RETRY:
+            }
+            case arcmsgs::msg::GraspCommand::COMMAND_RETRY: {
                 mission_->retry(now);
                 if (verifier_ != nullptr) {
                     verifier_->reset();
@@ -608,9 +584,16 @@ private:
                     safetyMonitor_->reset();
                 }
                 break;
-            case arcmsgs::msg::GraspCommand::COMMAND_ABORT:
+            }
+            case arcmsgs::msg::GraspCommand::COMMAND_ABORT: {
                 mission_->abort(now, GraspResult::RETRYABLE, "operator abort");
                 wrenchEstimator_.reset();
+                actuatorWrenchSource_.reset();
+#ifdef ARC_HAVE_WRENCH_MHE
+                if (mheEstimator_) {
+                    mheEstimator_->reset();
+                }
+#endif
                 hasLastUamCommand_ = false;
                 if (verifier_ != nullptr) {
                     verifier_->reset();
@@ -624,9 +607,16 @@ private:
                 }
                 payloadActive_ = false;
                 break;
-            case arcmsgs::msg::GraspCommand::COMMAND_HOME:
+            }
+            case arcmsgs::msg::GraspCommand::COMMAND_HOME: {
                 mission_->reset(now);
                 wrenchEstimator_.reset();
+                actuatorWrenchSource_.reset();
+#ifdef ARC_HAVE_WRENCH_MHE
+                if (mheEstimator_) {
+                    mheEstimator_->reset();
+                }
+#endif
                 hasLastUamCommand_ = false;
                 if (verifier_ != nullptr) {
                     verifier_->reset();
@@ -640,11 +630,12 @@ private:
                 }
                 payloadActive_ = false;
                 break;
-            default:
+            }
+            default: {
                 break;
+            }
         }
     }
-
     void controlTimerCallback_() {
         if (!hasOdom_ || !hasJoint_) {
             return;
@@ -653,14 +644,12 @@ private:
         const double now = node_->now().seconds();
         const double stateStamp = state_.stamp;
         if (stateStamp > 1e-6) {
-            if (lastControlStamp_ > 0.0
-                && stateStamp <= lastControlStamp_ + 1e-6) {
+            if (lastControlStamp_ > 0.0 && stateStamp <= lastControlStamp_ + 1e-6) {
                 return;
             }
             if (lastControlStamp_ > 0.0) {
                 const double period = stateStamp - lastControlStamp_;
                 if (period > 1e-4) {
-                    tickPeriodMs_ = period * 1000.0;
                     measuredDt_ = std::clamp(period, 0.001, 0.1);
                 }
             }
@@ -672,8 +661,7 @@ private:
             obstacleMap_->update(state_.position, state_.orientation);
         }
 
-        const bool targetValid = targetReceived_ && lastTarget_.valid
-            && (now - lastTargetStamp_) <= targetTimeout_;
+        const bool targetValid = targetReceived_ && lastTarget_.valid && (now - lastTargetStamp_) <= targetTimeout_;
 
         bool objectSecured = false;
         if (verifier_ != nullptr && controller_ != nullptr) {
@@ -686,8 +674,7 @@ private:
             objectSecured = verifier_->update(verifierInput);
         }
 
-        const bool payloadPhase = mission_->state() == GraspState::LIFT
-            || mission_->state() == GraspState::VERIFY
+        const bool payloadPhase = mission_->state() == GraspState::LIFT || mission_->state() == GraspState::VERIFY
             || mission_->state() == GraspState::PLACE;
         if (controller_ != nullptr) {
             if (objectSecured && payloadPhase && !payloadActive_) {
@@ -703,30 +690,65 @@ private:
             }
         }
 
-        if (controller_ != nullptr && mission_ != nullptr
-            && wrenchEstimator_.params().enabled) {
+        if (controller_ != nullptr && mission_ != nullptr && wrenchEstimator_.params().enabled) {
             const GraspState missionState = mission_->state();
-            const bool allowCalibration =
-                missionState == GraspState::IDLE
+            const bool allowCalibration = missionState == GraspState::IDLE
                 || missionState == GraspState::SEARCH;
-            const UamCommand estimatorCommand = hasLastUamCommand_
-                ? lastUamCommand_ : UamCommand();
-            const WrenchEstimate estimate = wrenchEstimator_.update(
-                state_, estimatorCommand, measuredDt, allowCalibration);
-            const int wrenchState = wrenchEstimator_.running() ? 2
-                : (wrenchEstimator_.calibrating() ? 1 : 0);
+            UamCommand estimatorCommand = hasLastUamCommand_ ? lastUamCommand_ : UamCommand();
+            if (actuatorWrenchEnabled_ && actuatorWrenchSource_.fresh(now, actuatorWrenchTimeout_)) {
+                const ActuatorWrenchSample actuator = actuatorWrenchSource_.sample();
+                estimatorCommand.force = actuator.forceWorld;
+                estimatorCommand.torque = actuator.torqueBody;
+            }
+            const WrenchEstimate estimate = wrenchEstimator_.update(state_, estimatorCommand, measuredDt, allowCalibration);
+            const int wrenchState = wrenchEstimator_.running() ? 2 : (wrenchEstimator_.calibrating() ? 1 : 0);
             if (wrenchState != lastWrenchState_) {
-                std::fprintf(stderr,
-                    "WRENCH state=%s force=(%.3f,%.3f,%.3f) "
-                    "torque=(%.3f,%.3f,%.3f)\n",
-                    wrenchState == 2 ? "RUNNING"
-                        : (wrenchState == 1 ? "CALIBRATING" : "STOPPED"),
-                    estimate.forceWorld.x(), estimate.forceWorld.y(),
-                    estimate.forceWorld.z(), estimate.torqueBody.x(),
-                    estimate.torqueBody.y(), estimate.torqueBody.z());
+                const char* stateName = wrenchState == 2 ? "running" : (wrenchState == 1 ? "calibrating" : "stopped");
+                RCLCPP_INFO(node_->get_logger(), "wrench estimator %s", stateName);
                 lastWrenchState_ = wrenchState;
             }
-            controller_->setDisturbanceEstimate(estimate);
+            WrenchEstimate applied = estimate;
+            uint8_t appliedBackend = 0;
+            double appliedSolveTimeMs = 0.0;
+#ifdef ARC_HAVE_WRENCH_MHE
+            if (mheEstimator_ && mheEstimator_->initialized() && wrenchBackend_ == "mhe") {
+                WrenchMeasurement measurement;
+                measurement.forceWorld = wrenchEstimator_.rawForce();
+                measurement.angularVelocity = state_.angularVelocity;
+                measurement.jointPosition = state_.jointPosition;
+                measurement.jointVelocity = state_.jointVelocity;
+                measurement.stamp = now;
+                measurement.valid = hasOdom_ && hasJoint_ && wrenchEstimator_.rawValid();
+                Vec4d jointTorque = Vec4d::Zero();
+                Vec3d actuatorTorque = Vec3d::Zero();
+                if (hasLastUamCommand_) {
+                    actuatorTorque = estimatorCommand.torque;
+                    for (int i = 0; i < 4; ++ i) {
+                        jointTorque[i] = armJointKp_[i] * (lastUamCommand_.joint[i] - state_.jointPosition[i] - jointBias_[i])
+                            - armJointKd_[i] * state_.jointVelocity[i];
+                    }
+                }
+                const Vec3d gravityBase = state_.orientation.conjugate() * armDynamicsParams_.gravityWorld;
+                const WrenchEstimate mheEstimate = mheEstimator_->update(
+                    measurement, actuatorTorque, jointTorque, gravityBase, measuredDt, allowCalibration);
+                if (mheEstimate.valid && mheEstimator_->healthy()) {
+                    applied = mheEstimate;
+                    appliedBackend = 1;
+                    appliedSolveTimeMs = mheEstimator_->solveTimeMs();
+                }
+                const int mheState = mheEstimator_->healthy() ? (mheEstimate.valid ? 2 : 1) : 0;
+                if (mheState != lastMheState_) {
+                    const char* stateName = mheState == 2 ? "running" : (mheState == 1 ? "starting" : "failed");
+                    RCLCPP_INFO(node_->get_logger(), "wrench MHE %s", stateName);
+                    lastMheState_ = mheState;
+                }
+            }
+#endif
+            controller_->setDisturbanceEstimate(applied);
+            lastAppliedWrench_ = applied;
+            lastAppliedWrenchBackend_ = appliedBackend;
+            lastAppliedWrenchSolveMs_ = appliedSolveTimeMs;
+            hasLastAppliedWrench_ = true;
         }
 
         const GraspMissionInput missionInput = makeMissionInput_(now, targetValid, objectSecured);
@@ -736,72 +758,34 @@ private:
         safetyInput.jointStamp = lastJointStamp_;
         safetyInput.hasState = hasOdom_ && hasJoint_;
         safetyInput.targetValid = targetReceived_ && lastTarget_.valid;
-        safetyInput.targetAge = lastTarget_.stamp > 0.0
-            ? now - lastTarget_.stamp : 1e6;
-        safetyInput.solverStatus = controller_ != nullptr && controller_->initialized()
-            ? controller_->solverStatus() : 0;
-        safetyInput.solveTimeMs = controller_ != nullptr && controller_->initialized()
-            ? controller_->solveTimeMs() : 0.0;
+        safetyInput.targetAge = lastTarget_.stamp > 0.0 ? now - lastTarget_.stamp : 1e6;
+        safetyInput.solverStatus = controller_ != nullptr && controller_->initialized() ? controller_->solverStatus() : 0;
+        safetyInput.solveTimeMs = controller_ != nullptr && controller_->initialized() ? controller_->solveTimeMs() : 0.0;
         safetyInput.state = state_;
         safetyInput.emergencyStop = emergencyStop_;
-        safetyInput.clearanceValid = controller_ != nullptr
-            && controller_->clearanceValid();
-        safetyInput.clearance = controller_ != nullptr
-            ? controller_->minClearance() : 1e6;
+        safetyInput.clearanceValid = controller_ != nullptr && controller_->clearanceValid();
+        safetyInput.clearance = controller_ != nullptr ? controller_->minClearance() : 1e6;
         safetyInput.lioHealthEnabled = lioStatusEnabled_;
         if (lioStatusEnabled_) {
-            const double statusAge = lastLioStatusReceipt_ < 0.0
-                ? 1e6 : now - lastLioStatusReceipt_;
-            const bool lioDegraded = statusAge > 0.5
-                || lioStatusDegraded_ || !lioStatusValid_;
+            const double statusAge = lastLioStatusReceipt_ < 0.0 ? 1e6 : now - lastLioStatusReceipt_;
+            const bool lioDegraded = statusAge > 0.5 || lioStatusDegraded_ || !lioStatusValid_;
             if (lioDegraded) {
                 if (lioDegradedSince_ < 0.0) {
                     lioDegradedSince_ = now;
                 }
                 safetyInput.lioDegraded = true;
                 safetyInput.lioDegradedFor = now - lioDegradedSince_;
-                safetyInput.lioReason = statusAge > 0.5
-                    ? "lio status timeout" : lioStatusReason_;
+                safetyInput.lioReason = statusAge > 0.5 ? "lio status timeout" : lioStatusReason_;
             } else {
                 lioDegradedSince_ = -1.0;
             }
         }
         const SafetyOutput safety = safetyMonitor_->tick(safetyInput);
-        ++ safetyTicks_;
-        if (safety.action == SafetyAction::HOLD
-            || safety.action == SafetyAction::RECOVER) {
-            ++ safetyHoldTicks_;
-        }
-        if (now - lastSafetyDebug_ > 1.0) {
-            std::fprintf(stderr,
-                "SAFETY action=%d reason=%s odomAge=%.3f jointAge=%.3f targetAge=%.3f hold=%d/%d solve=%.1fms pre=%.1fms update=%.1fms period=%.1fms calls=%d avg=%.1fms max=%.1fms\n",
-                static_cast<int>(safety.action), safety.reason.c_str(),
-                now - lastOdomStamp_, now - lastJointStamp_,
-                lastTarget_.stamp > 0.0 ? now - lastTarget_.stamp : 1e6,
-                safetyHoldTicks_, safetyTicks_, controller_ ? controller_->solveTimeMs() : 0.0,
-                controller_ ? controller_->preSolveMs() : 0.0,
-                controller_ ? controller_->updateMs() : 0.0,
-                tickPeriodMs_, updateCalls_,
-                updateCalls_ > 0 ? updateSumMs_ / updateCalls_ : 0.0, updateMaxMs_);
-            safetyTicks_ = 0;
-            safetyHoldTicks_ = 0;
-            updateCalls_ = 0;
-            updateSumMs_ = 0.0;
-            updateMaxMs_ = 0.0;
-            lastSafetyDebug_ = now;
-        }
-        if (obstacleMap_ && now - lastAvoidDebug_ > 1.0) {
-            lastAvoidDebug_ = now;
-            std::fprintf(stderr,
-                "AVOID ready=%d points=%zu cloudAge=%.3f minClear=%.3f "
-                "horizon=%.3f valid=%d replan=%d\n",
-                obstacleMap_->ready() ? 1 : 0,
-                obstacleMap_->pointCount(),
-                obstacleMap_->cloudAge(),
-                controller_ ? controller_->minClearance() : 1e6,
-                controller_ ? controller_->minHorizonClearance() : 1e6,
-                controller_ && controller_->clearanceValid() ? 1 : 0,
-                controller_ && controller_->avoidanceReplanRequested() ? 1 : 0);
+        if (safety.action != SafetyAction::OK) {
+            RCLCPP_WARN_THROTTLE(
+                node_->get_logger(), *node_->get_clock(), 1000,
+                "safety action=%d reason=%s", static_cast<int>(safety.action),
+                safety.reason.c_str());
         }
 
         UamCommand command;
@@ -821,17 +805,13 @@ private:
             output.result = GraspResult::RETRYABLE;
             output.targetId = mission_->targetId();
             output.detail = safety.reason;
-            const bool holdingObject = mission_->state() == GraspState::CLOSE
-                || mission_->state() == GraspState::LIFT
-                || mission_->state() == GraspState::VERIFY
-                || mission_->state() == GraspState::PLACE;
-            output.gripper = holdingObject
-                ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
+            const bool holdingObject = mission_->state() == GraspState::CLOSE || mission_->state() == GraspState::LIFT
+                || mission_->state() == GraspState::VERIFY || mission_->state() == GraspState::PLACE;
+            output.gripper = holdingObject ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
             output.active = false;
             command = hoverCommand_();
             command.gripper = output.gripper;
-            if (warmUpEnabled_ && controller_ != nullptr && controller_->initialized()
-                && now - lastOdomStamp_ <= warmUpMaxStateAge_
+            if (warmUpEnabled_ && controller_ != nullptr && controller_->initialized() && now - lastOdomStamp_ <= warmUpMaxStateAge_
                 && now - lastJointStamp_ <= warmUpMaxStateAge_) {
                 controller_->warmUp(state_, measuredDt);
                 lastWarmUpTime_ = now;
@@ -841,46 +821,23 @@ private:
             output.result = GraspResult::RETRYABLE;
             output.targetId = mission_->targetId();
             output.detail = safety.reason;
-            const bool holdingObject = output.state == GraspState::CLOSE
-                || output.state == GraspState::LIFT
-                || output.state == GraspState::VERIFY
-                || output.state == GraspState::PLACE;
-            output.gripper = holdingObject
-                ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
+            const bool holdingObject = output.state == GraspState::CLOSE || output.state == GraspState::LIFT
+                || output.state == GraspState::VERIFY || output.state == GraspState::PLACE;
+            output.gripper = holdingObject ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
             output.active = false;
             command = hoverCommand_();
             command.gripper = output.gripper;
         } else {
             output = mission_->tick(missionInput);
-            if (now - lastPreGraspDebug_ > 0.5) {
-                lastPreGraspDebug_ = now;
-                std::fprintf(stderr,
-                    "PRE state=%d preGrasp=%d gripper=%.2f eeOffsetZ=%.3f targetValid=%d\n",
-                    static_cast<int>(output.state), output.preGrasp ? 1 : 0,
-                    output.gripper, output.eeOffset.z(), targetValid ? 1 : 0);
-            }
-            if (output.state == GraspState::LIFT
-                && lastMissionState_ != GraspState::LIFT
-                && verifier_ != nullptr) {
+            if (output.state == GraspState::LIFT && lastMissionState_ != GraspState::LIFT && verifier_ != nullptr) {
                 verifier_->reset();
             }
             lastMissionState_ = output.state;
             bool solved = false;
-            if (output.active && targetValid
-                && controller_ != nullptr && controller_->initialized()) {
-                const auto updateStart = std::chrono::steady_clock::now();
-                solved = controller_->update(
-                    state_, now, measuredDt, output.gripper, output.preGrasp,
-                    output.eeOffset, output.state, command);
-                const double updateMs = std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - updateStart).count();
-                ++ updateCalls_;
-                updateSumMs_ += updateMs;
-                updateMaxMs_ = std::max(updateMaxMs_, updateMs);
-            } else if (output.state == GraspState::DONE && controller_ != nullptr
-                && doneMpcHold_) {
-                solved = controller_->hold(
-                    state_, measuredDt, output.gripper, command);
+            if (output.active && targetValid && controller_ != nullptr && controller_->initialized()) {
+                solved = controller_->update(state_, now, measuredDt, output.gripper, output.preGrasp, output.eeOffset, output.state, command);
+            } else if (output.state == GraspState::DONE && controller_ != nullptr && doneMpcHold_) {
+                solved = controller_->hold(state_, measuredDt, output.gripper, command);
             }
             if (!solved) {
                 command = hoverCommand_();
@@ -888,12 +845,9 @@ private:
             }
         }
 
-        const bool warmUpState = output.state == GraspState::IDLE
-            || output.state == GraspState::SEARCH;
-        if (warmUpEnabled_ && warmUpState && !output.active
-            && controller_ != nullptr && controller_->initialized()
-            && now - lastOdomStamp_ <= warmUpMaxStateAge_
-            && now - lastJointStamp_ <= warmUpMaxStateAge_
+        const bool warmUpState = output.state == GraspState::IDLE || output.state == GraspState::SEARCH;
+        if (warmUpEnabled_ && warmUpState && !output.active && controller_ != nullptr && controller_->initialized()
+            && now - lastOdomStamp_ <= warmUpMaxStateAge_ && now - lastJointStamp_ <= warmUpMaxStateAge_
             && now - lastWarmUpTime_ >= warmUpInterval_) {
             controller_->warmUp(state_, measuredDt);
             lastWarmUpTime_ = now;
@@ -914,7 +868,6 @@ private:
         hasLastUamCommand_ = true;
         publishState_(output);
     }
-
     GraspMissionInput makeMissionInput_(double now, bool targetValid, bool objectSecured) const {
         GraspMissionInput input;
         input.now = now;
@@ -928,7 +881,6 @@ private:
         }
         return input;
     }
-
     UamCommand hoverCommand_() {
         if (controller_ != nullptr) {
             UamCommand command = controller_->hoverCommand(state_, measuredDt_);
@@ -944,7 +896,6 @@ private:
         command.backend = MpcBackendKind::FullyAct;
         return command;
     }
-
     void publishEndEffector_() {
         if (controller_ == nullptr) {
             return;
@@ -962,17 +913,13 @@ private:
         pose.pose.orientation.z = ee.orientation.z();
         eePosePub_->publish(pose);
     }
-
     void publishCommand_(const UamCommand& command, double yaw) {
         arcmsgs::msg::UamCommand message;
         message.header.stamp = node_->now();
         message.header.frame_id = worldFrame_;
         if (latencyTrace_ && (++ latencyCommandCount_ % 10 == 0)) {
-            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            std::fprintf(stderr,
-                "LAT CMD_CTRL t=%.9f stamp=%.9f\n",
-                nowNs * 1e-9, rclcpp::Time(message.header.stamp).seconds());
+            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::fprintf(stderr, "LAT CMD_CTRL t=%.9f stamp=%.9f\n", nowNs * 1e-9, rclcpp::Time(message.header.stamp).seconds());
         }
         message.force.x = command.force.x();
         message.force.y = command.force.y();
@@ -1028,7 +975,6 @@ private:
         attitude.mode = arcmsgs::msg::AttitudeCommand::MODE_NEWTON_THRUST;
         attitudeCommandPub_->publish(attitude);
     }
-
     void publishState_(const GraspMissionOutput& output) {
         arcmsgs::msg::GraspState message;
         message.header.stamp = node_->now();
@@ -1037,6 +983,20 @@ private:
         message.result = static_cast<uint8_t>(output.result);
         message.detail = output.detail;
         statePub_->publish(message);
+        if (wrenchEstPub_ && wrenchParams_.enabled && hasLastAppliedWrench_) {
+            arcmsgs::msg::WrenchEstimate wrench;
+            wrench.header.stamp = message.header.stamp;
+            wrench.force_world.x = lastAppliedWrench_.forceWorld.x();
+            wrench.force_world.y = lastAppliedWrench_.forceWorld.y();
+            wrench.force_world.z = lastAppliedWrench_.forceWorld.z();
+            wrench.torque_body.x = lastAppliedWrench_.torqueBody.x();
+            wrench.torque_body.y = lastAppliedWrench_.torqueBody.y();
+            wrench.torque_body.z = lastAppliedWrench_.torqueBody.z();
+            wrench.valid = lastAppliedWrench_.valid;
+            wrench.backend = lastAppliedWrenchBackend_;
+            wrench.solve_time_ms = lastAppliedWrenchSolveMs_;
+            wrenchEstPub_->publish(wrench);
+        }
     }
 
     rclcpp::Node::SharedPtr node_;
@@ -1044,15 +1004,6 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointSub_;
     rclcpp::Subscription<arcmsgs::msg::TargetPose>::SharedPtr targetSub_;
     GraspState lastMissionState_{GraspState::IDLE};
-    double lastPreGraspDebug_{-1.0};
-    double lastSafetyDebug_{-1.0};
-    double lastAvoidDebug_{-1.0};
-    int safetyTicks_{0};
-    int safetyHoldTicks_{0};
-    int updateCalls_{0};
-    double updateSumMs_{0.0};
-    double updateMaxMs_{0.0};
-    double tickPeriodMs_{0.0};
     bool warmUpEnabled_{true};
     double warmUpInterval_{0.05};
     double warmUpMaxStateAge_{0.1};
@@ -1071,6 +1022,8 @@ private:
     std::unique_ptr<GraspMission> mission_;
     std::unique_ptr<GraspVerifier> verifier_;
     std::unique_ptr<SafetyMonitor> safetyMonitor_;
+    rclcpp::Subscription<arcmsgs::msg::ActuatorWrench>::SharedPtr actuatorWrenchSub_;
+    rclcpp::Publisher<arcmsgs::msg::WrenchEstimate>::SharedPtr wrenchEstPub_;
     UamState state_;
     GraspTarget lastTarget_;
     GraspTarget lastTargetWorld_;
@@ -1087,7 +1040,6 @@ private:
     std::string baseFrame_{"base_link"};
     std::string worldFrame_{"world"};
     int frameMismatchCount_{0};
-    double lastFrameWarnTime_{-1.0};
     double mass_{4.3};
     double hoverThrustScale_{1.0};
     bool doneMpcHold_{false};
@@ -1096,7 +1048,25 @@ private:
     bool payloadActive_{false};
     WrenchEstimator wrenchEstimator_;
     WrenchEstimatorParams wrenchParams_;
+    WrenchEstimate lastAppliedWrench_;
+    bool hasLastAppliedWrench_{false};
+    uint8_t lastAppliedWrenchBackend_{0};
+    double lastAppliedWrenchSolveMs_{0.0};
+    std::string wrenchBackend_{"analytic"};
+    bool actuatorWrenchEnabled_{false};
+    std::string actuatorWrenchTopic_{"actuator/wrench"};
+    double actuatorWrenchTimeout_{0.05};
+    BufferedActuatorWrenchSource actuatorWrenchSource_;
+    Vec4d jointBias_{Vec4d::Zero()};
+    Vec4d armJointKp_{Vec4d::Constant(50.0)};
+    Vec4d armJointKd_{Vec4d::Constant(1.0)};
+    ArmDynamicsParams armDynamicsParams_;
     int lastWrenchState_{0};
+#ifdef ARC_HAVE_WRENCH_MHE
+    std::unique_ptr<MheWrenchEstimator> mheEstimator_;
+    WrenchMheParams wrenchMheParams_;
+    int lastMheState_{0};
+#endif
     UamCommand lastUamCommand_;
     bool hasLastUamCommand_{false};
     bool preGrasp_{true};
