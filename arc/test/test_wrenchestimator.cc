@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/wrench/wrenchestimator.h>
+#include <manipulation/wrench/estimator.h>
 
 namespace {
 

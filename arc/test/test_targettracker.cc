@@ -1,13 +1,13 @@
 #include <gtest/gtest.h>
 
-#include <grasp/perception/targettracker.h>
+#include <manipulation/perception/tracker.h>
 
 #include <cmath>
 
 namespace {
 
-arc::GraspTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw = 0.0) {
-    arc::GraspTarget target;
+arc::TaskTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw = 0.0) {
+    arc::TaskTarget target;
     target.stamp = stamp;
     target.targetId = 7;
     target.pose.translation() = position;
@@ -20,7 +20,7 @@ arc::GraspTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw
 TEST(TargetTrackerTest, TracksStaticTarget) {
     arc::TargetTracker tracker;
     for (int i = 0; i < 20; ++ i) {
-        const arc::GraspTarget target = makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5));
+        const arc::TaskTarget target = makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5));
         EXPECT_TRUE(tracker.update(target, 0.05 * i + 0.01));
     }
 
@@ -38,7 +38,7 @@ TEST(TargetTrackerTest, RejectsPositionOutlier) {
     }
     const arc::Vec3d before = tracker.target().pose.translation();
 
-    const arc::GraspTarget outlier = makeTarget(0.55, arc::Vec3d(3.0, 0.2, 0.5));
+    const arc::TaskTarget outlier = makeTarget(0.55, arc::Vec3d(3.0, 0.2, 0.5));
     EXPECT_FALSE(tracker.update(outlier, 0.56));
     EXPECT_TRUE(tracker.tracking());
     EXPECT_LT((tracker.target().pose.translation() - before).norm(), 1e-9);
@@ -50,7 +50,7 @@ TEST(TargetTrackerTest, LosesTargetAfterInvalidFrames) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5)), 0.05 * i + 0.01);
     }
 
-    arc::GraspTarget invalid = makeTarget(0.55, arc::Vec3d(1.0, 0.2, 0.5));
+    arc::TaskTarget invalid = makeTarget(0.55, arc::Vec3d(1.0, 0.2, 0.5));
     invalid.valid = false;
     EXPECT_FALSE(tracker.update(invalid, 0.56));
     EXPECT_FALSE(tracker.update(invalid, 0.61));
@@ -64,7 +64,7 @@ TEST(TargetTrackerTest, PredictsConstantVelocity) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(0.05 * i, 0.0, 0.5)), 0.05 * i + 0.01);
     }
 
-    arc::GraspTarget predicted;
+    arc::TaskTarget predicted;
     ASSERT_TRUE(tracker.predicted(1.05, predicted));
     EXPECT_GT(predicted.pose.translation().x(), tracker.target().pose.translation().x());
     EXPECT_NEAR(predicted.pose.translation().y(), 0.0, 1e-6);
@@ -73,9 +73,9 @@ TEST(TargetTrackerTest, PredictsConstantVelocity) {
 
 TEST(TargetTrackerTest, IgnoresDuplicateStamp) {
     arc::TargetTracker tracker;
-    const arc::GraspTarget target = makeTarget(0.0, arc::Vec3d(1.0, 0.2, 0.5));
+    const arc::TaskTarget target = makeTarget(0.0, arc::Vec3d(1.0, 0.2, 0.5));
     ASSERT_TRUE(tracker.update(target, 0.01));
-    const arc::GraspTarget before = tracker.target();
+    const arc::TaskTarget before = tracker.target();
 
     EXPECT_FALSE(tracker.update(target, 0.02));
     EXPECT_DOUBLE_EQ(tracker.target().stamp, before.stamp);
@@ -89,7 +89,7 @@ TEST(TargetTrackerTest, ResetsVelocityAfterLongGap) {
     }
     ASSERT_GT(tracker.target().linearVelocity.norm(), 0.1);
 
-    const arc::GraspTarget target = makeTarget(2.0, arc::Vec3d(2.0, 0.0, 0.5));
+    const arc::TaskTarget target = makeTarget(2.0, arc::Vec3d(2.0, 0.0, 0.5));
     EXPECT_TRUE(tracker.update(target, 2.01));
     EXPECT_NEAR(tracker.target().pose.translation().x(), 2.0, 1e-9);
     EXPECT_NEAR(tracker.target().linearVelocity.norm(), 0.0, 1e-9);

@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/wrench/armdynamics.h>
+#include <manipulation/wrench/dynamics.h>
 
 #include <Eigen/Eigenvalues>
 

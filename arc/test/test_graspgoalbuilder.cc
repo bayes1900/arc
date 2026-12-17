@@ -1,42 +1,42 @@
 #include <gtest/gtest.h>
 
-#include <grasp/control/graspgoalbuilder.h>
+#include <manipulation/control/goal.h>
 
 #include <cmath>
 
 namespace {
 
-arc::GraspParams makeGrasp() {
-    arc::GraspParams grasp;
+arc::ArmParams makeGrasp() {
+    arc::ArmParams grasp;
     grasp.defaultJoint = arc::Vec4d(0.0, 1.4, 1.3, 1.4);
     return grasp;
 }
 
-arc::GraspTarget makeTarget(
+arc::TaskTarget makeTarget(
     const arc::Vec3d& position,
     double yaw
 ) {
-    arc::GraspTarget target;
+    arc::TaskTarget target;
     target.pose = arc::misc::poseFromXyzRpy(position, 0.0, 0.0, yaw);
     target.valid = true;
     return target;
 }
 
-arc::GraspGoalBuilder makeBuilder(bool lockTargetYaw = false) {
-    arc::GraspGoalBuilderParams params;
+arc::GoalBuilder makeBuilder(bool lockTargetYaw = false) {
+    arc::GoalBuilderParams params;
     params.graspOffset = arc::misc::poseFromXyzRpy(
         arc::Vec3d::Zero(), 0.0, 0.0, 0.5 * arc::__pi__);
     params.preGraspOffset = 0.12;
     params.lockTargetYaw = lockTargetYaw;
     params.graspReadyJoint = makeGrasp().defaultJoint;
-    return arc::GraspGoalBuilder(params, makeGrasp());
+    return arc::GoalBuilder(params, makeGrasp());
 }
 
-TEST(GraspGoalBuilderTest, ToolPointMatchesTargetAfterToolOffset) {
-    arc::GraspGoalBuilder builder = makeBuilder();
-    const arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, ToolPointMatchesTargetAfterToolOffset) {
+    arc::GoalBuilder builder = makeBuilder();
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.0);
-    const arc::GraspParams grasp = makeGrasp();
+    const arc::ArmParams grasp = makeGrasp();
     const Eigen::Isometry3d desired = builder.desiredEePose(
         target, false, arc::Vec3d::Zero(), 0.0);
     const arc::Vec3d toolPoint = desired.translation()
@@ -48,10 +48,10 @@ TEST(GraspGoalBuilderTest, ToolPointMatchesTargetAfterToolOffset) {
     EXPECT_NEAR(desired.translation().z(), 0.9285, 1e-4);
 }
 
-TEST(GraspGoalBuilderTest, LockedYawUsesNominalBaseHeading) {
-    const arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, LockedYawUsesNominalBaseHeading) {
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.3);
-    arc::GraspGoalBuilder builder = makeBuilder(true);
+    arc::GoalBuilder builder = makeBuilder(true);
     const double nominalYaw = 1.0;
     const Eigen::Isometry3d tool = builder.desiredToolPose(
         target, false, arc::Vec3d::Zero(), nominalYaw);
@@ -61,10 +61,10 @@ TEST(GraspGoalBuilderTest, LockedYawUsesNominalBaseHeading) {
         builder.toolYawInBase(), 1e-9);
 }
 
-TEST(GraspGoalBuilderTest, UnlockedYawFollowsTarget) {
-    const arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, UnlockedYawFollowsTarget) {
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.3);
-    arc::GraspGoalBuilder builder = makeBuilder(false);
+    arc::GoalBuilder builder = makeBuilder(false);
     const Eigen::Isometry3d tool = builder.desiredToolPose(
         target, false, arc::Vec3d::Zero(), 0.0);
     const double toolYaw = arc::misc::rpyFromQuaternion(
@@ -73,10 +73,10 @@ TEST(GraspGoalBuilderTest, UnlockedYawFollowsTarget) {
         0.0, 1e-9);
 }
 
-TEST(GraspGoalBuilderTest, PreGraspOffsetsAlongTargetZ) {
-    const arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, PreGraspOffsetsAlongTargetZ) {
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.0);
-    arc::GraspGoalBuilder builder = makeBuilder();
+    arc::GoalBuilder builder = makeBuilder();
     const Eigen::Isometry3d graspPose = builder.desiredToolPose(
         target, false, arc::Vec3d::Zero(), 0.0);
     const Eigen::Isometry3d preGraspPose = builder.desiredToolPose(
@@ -85,14 +85,14 @@ TEST(GraspGoalBuilderTest, PreGraspOffsetsAlongTargetZ) {
         .isApprox(target.pose.linear().col(2) * 0.12, 1e-9));
 }
 
-TEST(GraspGoalBuilderTest, BuildGoalCopiesToolPoseAndVelocity) {
-    arc::GraspGoalBuilder builder = makeBuilder(false);
-    arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, BuildGoalCopiesToolPoseAndVelocity) {
+    arc::GoalBuilder builder = makeBuilder(false);
+    arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.3);
     target.linearVelocity = arc::Vec3d(0.1, -0.2, 0.0);
 
     const arc::Vec3d eeOffset(0.01, 0.0, 0.02);
-    arc::GraspGoal goal;
+    arc::TaskGoal goal;
     ASSERT_TRUE(builder.buildGoal(
         target, false, eeOffset, 0.5, goal));
     EXPECT_TRUE(goal.toolPose.translation().isApprox(
@@ -101,11 +101,11 @@ TEST(GraspGoalBuilderTest, BuildGoalCopiesToolPoseAndVelocity) {
     EXPECT_TRUE(goal.toolVelocity.isApprox(target.linearVelocity, 1e-12));
 }
 
-TEST(GraspGoalBuilderTest, DesiredBasePoseUsesHomeGeometry) {
-    arc::GraspGoalBuilder builder = makeBuilder(false);
-    const arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, DesiredBasePoseUsesHomeGeometry) {
+    arc::GoalBuilder builder = makeBuilder(false);
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.3);
-    arc::GraspGoal goal;
+    arc::TaskGoal goal;
     ASSERT_TRUE(builder.buildGoal(
         target, false, arc::Vec3d::Zero(), 0.0, goal));
 
@@ -122,12 +122,12 @@ TEST(GraspGoalBuilderTest, DesiredBasePoseUsesHomeGeometry) {
         arc::misc::wrapAngle(builder.toolYawInBase()), 1e-9);
 }
 
-TEST(GraspGoalBuilderTest, ToolGoalUsesTargetPoseDirectly) {
-    arc::GraspGoalBuilder builder = makeBuilder();
-    const arc::GraspTarget target = makeTarget(
+TEST(GoalBuilderTest, ToolGoalUsesTargetPoseDirectly) {
+    arc::GoalBuilder builder = makeBuilder();
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.3);
     const arc::Vec3d offset(0.01, 0.0, 0.0);
-    arc::GraspGoal goal;
+    arc::TaskGoal goal;
     ASSERT_TRUE(builder.buildToolGoal(target, offset, 0.0, goal));
     EXPECT_TRUE(goal.toolPose.translation().isApprox(
         target.pose.translation() + offset, 1e-9));
@@ -137,26 +137,26 @@ TEST(GraspGoalBuilderTest, ToolGoalUsesTargetPoseDirectly) {
     EXPECT_TRUE(reconstructed.isApprox(goal.toolPose.translation(), 1e-9));
 }
 
-TEST(GraspGoalBuilderTest, ToolGoalYawIgnoresRollAboutApproachAxis) {
-    arc::GraspParams grasp = makeGrasp();
+TEST(GoalBuilderTest, ToolGoalYawIgnoresRollAboutApproachAxis) {
+    arc::ArmParams grasp = makeGrasp();
     grasp.defaultJoint = arc::Vec4d::Zero();
-    arc::GraspGoalBuilderParams params;
+    arc::GoalBuilderParams params;
     params.graspReadyJoint = grasp.defaultJoint;
-    arc::GraspGoalBuilder builder(params, grasp);
+    arc::GoalBuilder builder(params, grasp);
 
-    arc::GraspTarget readyTarget;
+    arc::TaskTarget readyTarget;
     readyTarget.valid = true;
     readyTarget.pose = arc::misc::poseFromXyzRpy(
         arc::Vec3d(1.62, 0.0, 1.0), 0.0, 0.0, 0.0);
     readyTarget.pose.linear() = Eigen::Quaterniond(0.5, -0.5, -0.5, 0.5)
         .normalized().toRotationMatrix();
-    arc::GraspTarget rolledTarget = readyTarget;
+    arc::TaskTarget rolledTarget = readyTarget;
     rolledTarget.pose.linear() = Eigen::Quaterniond(
         0.7071067811865476, 0.0, -0.7071067811865476, 0.0)
         .normalized().toRotationMatrix();
 
-    arc::GraspGoal readyGoal;
-    arc::GraspGoal rolledGoal;
+    arc::TaskGoal readyGoal;
+    arc::TaskGoal rolledGoal;
     ASSERT_TRUE(builder.buildToolGoal(
         readyTarget, arc::Vec3d::Zero(), 0.0, readyGoal));
     ASSERT_TRUE(builder.buildToolGoal(
@@ -171,14 +171,14 @@ TEST(GraspGoalBuilderTest, ToolGoalYawIgnoresRollAboutApproachAxis) {
         rolledGoal.basePose.translation(), 1e-9));
 }
 
-TEST(GraspGoalBuilderTest, RejectsBaseBelowMinimum) {
-    arc::GraspGoalBuilderParams params;
+TEST(GoalBuilderTest, RejectsBaseBelowMinimum) {
+    arc::GoalBuilderParams params;
     params.minBaseHeight = 10.0;
     params.graspReadyJoint = makeGrasp().defaultJoint;
-    const arc::GraspGoalBuilder builder(params, makeGrasp());
-    const arc::GraspTarget target = makeTarget(
+    const arc::GoalBuilder builder(params, makeGrasp());
+    const arc::TaskTarget target = makeTarget(
         arc::Vec3d(0.7, -0.0111, 0.743), 0.0);
-    arc::GraspGoal goal;
+    arc::TaskGoal goal;
     EXPECT_FALSE(builder.buildGoal(
         target, false, arc::Vec3d::Zero(), 0.0, goal));
 }

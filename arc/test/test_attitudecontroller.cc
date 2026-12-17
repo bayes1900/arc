@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/control/attitudecontroller.h>
+#include <manipulation/control/attitude.h>
 
 #include <cmath>
 

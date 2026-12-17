@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <grasp/mpc/eemodel.h>
-#include <grasp/mpc/fullyact.h>
+#include <manipulation/kinematics/kinematics.h>
+#include <manipulation/mpc/fullyact.h>
 
 namespace {
 

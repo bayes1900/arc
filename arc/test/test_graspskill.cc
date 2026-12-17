@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/skill/graspskill.h>
+#include <manipulation/skills/grasp.h>
 
 namespace {
 
@@ -23,31 +23,31 @@ TEST(GraspSkillTest, FullPickPlaceSequence) {
     arc::GraspSkill skill(config);
 
     skill.start(7, 0.0);
-    EXPECT_EQ(skill.state(), arc::GraspState::SEARCH);
-    EXPECT_EQ(skill.tick(validInput(0.0)).state, arc::GraspState::TRACK);
-    EXPECT_EQ(skill.tick(validInput(0.1)).state, arc::GraspState::TRACK);
-    EXPECT_EQ(skill.tick(validInput(0.5)).state, arc::GraspState::APPROACH_VISUAL);
+    EXPECT_EQ(skill.state(), arc::TaskState::SEARCH);
+    EXPECT_EQ(skill.tick(validInput(0.0)).state, arc::TaskState::TRACK);
+    EXPECT_EQ(skill.tick(validInput(0.1)).state, arc::TaskState::TRACK);
+    EXPECT_EQ(skill.tick(validInput(0.5)).state, arc::TaskState::APPROACH_VISUAL);
 
     arc::SkillInput aligned = validInput(0.6);
     aligned.aligned = true;
-    EXPECT_EQ(skill.tick(aligned).state, arc::GraspState::ALIGN);
-    EXPECT_EQ(skill.tick(aligned).state, arc::GraspState::CLOSE);
+    EXPECT_EQ(skill.tick(aligned).state, arc::TaskState::ALIGN);
+    EXPECT_EQ(skill.tick(aligned).state, arc::TaskState::CLOSE);
     EXPECT_EQ(skill.tick(aligned).gripper, config.gripperClosed);
 
     const arc::SkillOutput lift = skill.tick(validInput(1.7));
-    EXPECT_EQ(lift.state, arc::GraspState::LIFT);
+    EXPECT_EQ(lift.state, arc::TaskState::LIFT);
     EXPECT_EQ(lift.goalMode, arc::GoalMode::Grasp);
     EXPECT_NEAR(lift.eeOffset.z(), config.liftHeight, 1e-12);
-    EXPECT_EQ(skill.tick(validInput(2.8)).state, arc::GraspState::VERIFY);
+    EXPECT_EQ(skill.tick(validInput(2.8)).state, arc::TaskState::VERIFY);
 
     arc::SkillInput secured = validInput(2.9);
     secured.objectSecured = true;
-    EXPECT_EQ(skill.tick(secured).state, arc::GraspState::PLACE);
-    EXPECT_EQ(skill.tick(validInput(3.5)).state, arc::GraspState::RETREAT);
+    EXPECT_EQ(skill.tick(secured).state, arc::TaskState::PLACE);
+    EXPECT_EQ(skill.tick(validInput(3.5)).state, arc::TaskState::RETREAT);
     const arc::SkillOutput done = skill.tick(validInput(4.0));
-    EXPECT_EQ(done.state, arc::GraspState::DONE);
+    EXPECT_EQ(done.state, arc::TaskState::DONE);
     EXPECT_EQ(done.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(done.result, arc::GraspResult::SUCCESS);
+    EXPECT_EQ(done.result, arc::TaskResult::SUCCESS);
 }
 
 TEST(GraspSkillTest, MpcFaultFails) {
@@ -56,9 +56,9 @@ TEST(GraspSkillTest, MpcFaultFails) {
     arc::SkillInput input = validInput(0.1);
     input.mpcFault = true;
     const arc::SkillOutput output = skill.tick(input);
-    EXPECT_EQ(output.state, arc::GraspState::ABORT);
+    EXPECT_EQ(output.state, arc::TaskState::ABORT);
     EXPECT_EQ(output.status, arc::SkillStatus::FAILED);
-    EXPECT_EQ(output.result, arc::GraspResult::FATAL);
+    EXPECT_EQ(output.result, arc::TaskResult::FATAL);
 }
 
 TEST(GraspSkillTest, RetryResetsMission) {
@@ -73,10 +73,10 @@ TEST(GraspSkillTest, RetryResetsMission) {
     lost.now = 0.6;
     lost.targetValid = false;
     lost.targetAge = 1.0;
-    EXPECT_EQ(skill.tick(lost).state, arc::GraspState::SEARCH);
+    EXPECT_EQ(skill.tick(lost).state, arc::TaskState::SEARCH);
     skill.retry(0.7);
-    EXPECT_EQ(skill.state(), arc::GraspState::SEARCH);
-    EXPECT_EQ(skill.tick(validInput(0.8)).state, arc::GraspState::TRACK);
+    EXPECT_EQ(skill.state(), arc::TaskState::SEARCH);
+    EXPECT_EQ(skill.tick(validInput(0.8)).state, arc::TaskState::TRACK);
 }
 
 } // namespace

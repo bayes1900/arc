@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/mission/mocktasktrajectory.h>
+#include <manipulation/planning/pd.h>
 
 #include <cmath>
 
@@ -39,7 +39,7 @@ arc::TaskTrajectory buildTrajectory(
     const arc::Vec3d& goal,
     const arc::Vec3d& goalVelocity = arc::Vec3d::Zero()
 ) {
-    arc::MockTaskTrajectoryBuilder builder;
+    arc::PdTaskTrajectoryBuilder builder;
     return builder.build(makeInput(start, goal, goalVelocity));
 }
 
@@ -68,7 +68,7 @@ TEST(TaskTrajectoryTest, StartVelocityAffectsEarlyReference) {
     arc::TaskTrajectoryInput input = makeInput(
         arc::Vec3d::Zero(), arc::Vec3d(1.0, 0.0, 0.5));
     input.startToolVelocity = arc::Vec3d(0.2, 0.0, 0.0);
-    arc::MockTaskTrajectoryBuilder builder;
+    arc::PdTaskTrajectoryBuilder builder;
     const arc::TaskTrajectory withVelocity = builder.build(input);
     const arc::TaskTrajectory withoutVelocity = buildTrajectory(
         arc::Vec3d::Zero(), arc::Vec3d(1.0, 0.0, 0.5));
@@ -101,7 +101,7 @@ TEST(TaskTrajectoryTest, BaseAnchorStartsAtCurrentBase) {
     input.startBaseYaw = 0.4;
     input.goal.basePose = arc::misc::poseFromXyzRpy(
         arc::Vec3d(0.2, -0.2, 1.0), 0.0, 0.0, 0.2);
-    arc::MockTaskTrajectoryBuilder builder;
+    arc::PdTaskTrajectoryBuilder builder;
     const arc::TaskTrajectory trajectory = builder.build(input);
     EXPECT_TRUE(trajectory.baseAnchors[0].position.isApprox(
         input.startBasePosition, 1e-12));
@@ -114,7 +114,7 @@ TEST(TaskTrajectoryTest, BaseAnchorMovesTowardGoal) {
     input.startBasePosition = arc::Vec3d(0.1, 0.0, 1.0);
     input.goal.basePose = arc::misc::poseFromXyzRpy(
         arc::Vec3d(0.5, 0.0, 1.0), 0.0, 0.0, 0.0);
-    arc::MockTaskTrajectoryBuilder builder;
+    arc::PdTaskTrajectoryBuilder builder;
     const arc::TaskTrajectory trajectory = builder.build(input);
     EXPECT_GT(trajectory.baseAnchors[arc::kMpcHorizon].position.x(),
         trajectory.baseAnchors[0].position.x());
@@ -170,7 +170,7 @@ TEST(TaskTrajectoryTest, OrientationRespectsAngularLimit) {
         arc::Vec3d::Zero(), arc::Vec3d(0.7, 0.0, 0.5));
     input.goal.toolPose = arc::misc::poseFromXyzRpy(
         arc::Vec3d(0.7, 0.0, 0.5), 0.0, 0.0, 1.5);
-    arc::MockTaskTrajectoryBuilder builder;
+    arc::PdTaskTrajectoryBuilder builder;
     const arc::TaskTrajectory trajectory = builder.build(input);
     const NodeTimes times = makeNodeTimes();
     for (int i = 0; i < arc::kMpcHorizon; ++ i) {

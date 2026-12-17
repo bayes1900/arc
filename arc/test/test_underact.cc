@@ -3,8 +3,8 @@
 #include <chrono>
 #include <thread>
 
-#include <grasp/mpc/eemodel.h>
-#include <grasp/mpc/underact.h>
+#include <manipulation/kinematics/kinematics.h>
+#include <manipulation/mpc/underact.h>
 
 namespace {
 

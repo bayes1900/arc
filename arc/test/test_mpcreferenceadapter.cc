@@ -1,12 +1,12 @@
 #include <gtest/gtest.h>
 
-#include <grasp/control/mpcreferenceadapter.h>
-#include <grasp/mpc/eemodel.h>
+#include <manipulation/planning/reference.h>
+#include <manipulation/kinematics/kinematics.h>
 
 namespace {
 
-arc::GraspParams makeGrasp() {
-    arc::GraspParams grasp;
+arc::ArmParams makeGrasp() {
+    arc::ArmParams grasp;
     grasp.defaultJoint = arc::Vec4d(0.0, 1.4, 1.3, 1.4);
     return grasp;
 }
@@ -28,7 +28,7 @@ arc::TaskTrajectory makeSequenceTrajectory() {
 }
 
 TEST(MpcReferenceAdapterTest, SequenceAppliesToolOffset) {
-    const arc::GraspParams grasp = makeGrasp();
+    const arc::ArmParams grasp = makeGrasp();
     const arc::MpcReferenceAdapter adapter(grasp);
     const arc::TaskTrajectory trajectory = makeSequenceTrajectory();
     const arc::MpcReferenceSequence sequence = adapter.buildSequence(

@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/mission/graspmission.h>
+#include <manipulation/tasks/mission.h>
 
 namespace {
 
@@ -23,28 +23,28 @@ TEST(GraspMissionTest, FullPickPlaceSequence) {
     arc::GraspMission mission(config);
 
     mission.start(7, 0.0);
-    EXPECT_EQ(mission.state(), arc::GraspState::SEARCH);
-    EXPECT_EQ(mission.tick(validInput(0.0)).state, arc::GraspState::TRACK);
-    EXPECT_EQ(mission.tick(validInput(0.1)).state, arc::GraspState::TRACK);
-    EXPECT_EQ(mission.tick(validInput(0.5)).state, arc::GraspState::APPROACH_VISUAL);
+    EXPECT_EQ(mission.state(), arc::TaskState::SEARCH);
+    EXPECT_EQ(mission.tick(validInput(0.0)).state, arc::TaskState::TRACK);
+    EXPECT_EQ(mission.tick(validInput(0.1)).state, arc::TaskState::TRACK);
+    EXPECT_EQ(mission.tick(validInput(0.5)).state, arc::TaskState::APPROACH_VISUAL);
 
     arc::GraspMissionInput aligned = validInput(0.6);
     aligned.aligned = true;
-    EXPECT_EQ(mission.tick(aligned).state, arc::GraspState::ALIGN);
-    EXPECT_EQ(mission.tick(aligned).state, arc::GraspState::CLOSE);
+    EXPECT_EQ(mission.tick(aligned).state, arc::TaskState::ALIGN);
+    EXPECT_EQ(mission.tick(aligned).state, arc::TaskState::CLOSE);
     EXPECT_EQ(mission.tick(aligned).gripper, config.gripperClosed);
 
     const arc::GraspMissionOutput lift = mission.tick(validInput(1.7));
-    EXPECT_EQ(lift.state, arc::GraspState::LIFT);
+    EXPECT_EQ(lift.state, arc::TaskState::LIFT);
     EXPECT_NEAR(lift.eeOffset.z(), config.liftHeight, 1e-12);
-    EXPECT_EQ(mission.tick(validInput(2.8)).state, arc::GraspState::VERIFY);
+    EXPECT_EQ(mission.tick(validInput(2.8)).state, arc::TaskState::VERIFY);
 
     arc::GraspMissionInput secured = validInput(2.9);
     secured.objectSecured = true;
-    EXPECT_EQ(mission.tick(secured).state, arc::GraspState::PLACE);
-    EXPECT_EQ(mission.tick(validInput(3.5)).state, arc::GraspState::RETREAT);
-    EXPECT_EQ(mission.tick(validInput(4.0)).state, arc::GraspState::DONE);
-    EXPECT_EQ(mission.result(), arc::GraspResult::SUCCESS);
+    EXPECT_EQ(mission.tick(secured).state, arc::TaskState::PLACE);
+    EXPECT_EQ(mission.tick(validInput(3.5)).state, arc::TaskState::RETREAT);
+    EXPECT_EQ(mission.tick(validInput(4.0)).state, arc::TaskState::DONE);
+    EXPECT_EQ(mission.result(), arc::TaskResult::SUCCESS);
 }
 
 TEST(GraspMissionTest, LostTargetRetries) {
@@ -60,7 +60,7 @@ TEST(GraspMissionTest, LostTargetRetries) {
     lost.now = 0.6;
     lost.targetValid = false;
     lost.targetAge = 1.0;
-    EXPECT_EQ(mission.tick(lost).state, arc::GraspState::SEARCH);
+    EXPECT_EQ(mission.tick(lost).state, arc::TaskState::SEARCH);
     EXPECT_EQ(mission.attempts(), 1);
 }
 
@@ -70,8 +70,8 @@ TEST(GraspMissionTest, MpcFaultAbortsFatally) {
     arc::GraspMissionInput input = validInput(0.1);
     input.mpcFault = true;
     const arc::GraspMissionOutput output = mission.tick(input);
-    EXPECT_EQ(output.state, arc::GraspState::ABORT);
-    EXPECT_EQ(output.result, arc::GraspResult::FATAL);
+    EXPECT_EQ(output.state, arc::TaskState::ABORT);
+    EXPECT_EQ(output.result, arc::TaskResult::FATAL);
 }
 
 TEST(GraspMissionTest, RetryLimit) {
@@ -80,12 +80,12 @@ TEST(GraspMissionTest, RetryLimit) {
     arc::GraspMission mission(config);
     mission.start(1, 0.0);
     mission.retry(0.1);
-    EXPECT_EQ(mission.state(), arc::GraspState::SEARCH);
+    EXPECT_EQ(mission.state(), arc::TaskState::SEARCH);
     EXPECT_EQ(mission.attempts(), 1);
 
     mission.retry(0.2);
-    EXPECT_EQ(mission.state(), arc::GraspState::ABORT);
-    EXPECT_EQ(mission.result(), arc::GraspResult::RETRYABLE);
+    EXPECT_EQ(mission.state(), arc::TaskState::ABORT);
+    EXPECT_EQ(mission.result(), arc::TaskResult::RETRYABLE);
 }
 
 } // namespace

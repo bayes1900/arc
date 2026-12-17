@@ -1,6 +1,6 @@
 # UAM MPC code generation
 
-The C++ wrapper `arc/include/grasp/mpc/fullyact.h` uses the acados solver generated into
+The C++ wrapper `arc/include/manipulation/mpc/fullyact.h` uses the acados solver generated into
 `arc/third_party/acados_generated/uam_mpc/`.
 
 Regenerate after changing the model or weights:

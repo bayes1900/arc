@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/skill/taskscript.h>
+#include <manipulation/tasks/script.h>
 
 #include <memory>
 #include <string>
@@ -27,19 +27,19 @@ public:
         (void)input;
         ++ count_;
         arc::SkillOutput output;
-        output.state = count_ >= ticks_ ? arc::GraspState::DONE : arc::GraspState::TRACK;
+        output.state = count_ >= ticks_ ? arc::TaskState::DONE : arc::TaskState::TRACK;
         output.gripper = 0.25;
         output.active = true;
-        output.result = arc::GraspResult::NONE;
+        output.result = arc::TaskResult::NONE;
         if (count_ < ticks_) {
             output.status = arc::SkillStatus::RUNNING;
         } else if (fail_) {
             output.status = arc::SkillStatus::FAILED;
-            output.result = arc::GraspResult::FATAL;
+            output.result = arc::TaskResult::FATAL;
             output.detail = "boom";
         } else {
             output.status = arc::SkillStatus::DONE;
-            output.result = arc::GraspResult::SUCCESS;
+            output.result = arc::TaskResult::SUCCESS;
         }
         return output;
     }
@@ -66,20 +66,20 @@ TEST(TaskScriptTest, RunsSingleSkillToDone) {
     skills.push_back(std::make_unique<CountingSkill>("one", 2));
     arc::TaskScript script(std::move(skills));
     script.start(7, 0.0);
-    EXPECT_EQ(script.state(), arc::GraspState::SEARCH);
+    EXPECT_EQ(script.state(), arc::TaskState::SEARCH);
     EXPECT_TRUE(script.active());
 
     const arc::SkillOutput first = script.tick(makeInput(0.1));
     EXPECT_EQ(first.status, arc::SkillStatus::RUNNING);
-    EXPECT_EQ(first.state, arc::GraspState::TRACK);
+    EXPECT_EQ(first.state, arc::TaskState::TRACK);
     EXPECT_EQ(first.targetId, 7);
     EXPECT_EQ(first.gripper, 0.25);
 
     const arc::SkillOutput second = script.tick(makeInput(0.2));
     EXPECT_EQ(second.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(second.state, arc::GraspState::DONE);
-    EXPECT_EQ(second.result, arc::GraspResult::SUCCESS);
-    EXPECT_EQ(script.state(), arc::GraspState::DONE);
+    EXPECT_EQ(second.state, arc::TaskState::DONE);
+    EXPECT_EQ(second.result, arc::TaskResult::SUCCESS);
+    EXPECT_EQ(script.state(), arc::TaskState::DONE);
     EXPECT_FALSE(script.active());
 }
 
@@ -105,8 +105,8 @@ TEST(TaskScriptTest, FailureAborts) {
 
     const arc::SkillOutput output = script.tick(makeInput(0.1));
     EXPECT_EQ(output.status, arc::SkillStatus::FAILED);
-    EXPECT_EQ(output.state, arc::GraspState::ABORT);
-    EXPECT_EQ(output.result, arc::GraspResult::FATAL);
+    EXPECT_EQ(output.state, arc::TaskState::ABORT);
+    EXPECT_EQ(output.result, arc::TaskResult::FATAL);
     EXPECT_EQ(output.detail, "boom");
     EXPECT_FALSE(script.active());
 }
@@ -118,7 +118,7 @@ TEST(TaskScriptTest, RetryRestartsSkills) {
     script.start(1, 0.0);
     EXPECT_EQ(script.tick(makeInput(0.1)).status, arc::SkillStatus::RUNNING);
     script.retry(1.0);
-    EXPECT_EQ(script.state(), arc::GraspState::SEARCH);
+    EXPECT_EQ(script.state(), arc::TaskState::SEARCH);
     EXPECT_TRUE(script.active());
     EXPECT_EQ(script.tick(makeInput(1.1)).status, arc::SkillStatus::RUNNING);
     EXPECT_EQ(script.tick(makeInput(1.2)).status, arc::SkillStatus::DONE);
@@ -131,11 +131,11 @@ TEST(TaskScriptTest, AbortDeactivatesOutput) {
     script.start(1, 0.0);
     const arc::SkillOutput running = script.tick(makeInput(0.1));
     EXPECT_TRUE(running.active);
-    script.abort(0.2, arc::GraspResult::FATAL, "tilt limit");
+    script.abort(0.2, arc::TaskResult::FATAL, "tilt limit");
     const arc::SkillOutput aborted = script.tick(makeInput(0.3));
     EXPECT_FALSE(aborted.active);
-    EXPECT_EQ(aborted.state, arc::GraspState::ABORT);
-    EXPECT_EQ(aborted.result, arc::GraspResult::FATAL);
+    EXPECT_EQ(aborted.state, arc::TaskState::ABORT);
+    EXPECT_EQ(aborted.result, arc::TaskResult::FATAL);
     EXPECT_EQ(aborted.detail, "tilt limit");
     EXPECT_FALSE(script.lastOutput().active);
 }
@@ -147,7 +147,7 @@ TEST(TaskScriptTest, ResetReturnsToIdle) {
     script.start(1, 0.0);
     script.tick(makeInput(0.1));
     script.reset(2.0);
-    EXPECT_EQ(script.state(), arc::GraspState::IDLE);
+    EXPECT_EQ(script.state(), arc::TaskState::IDLE);
     EXPECT_EQ(script.targetId(), -1);
     EXPECT_FALSE(script.active());
 }

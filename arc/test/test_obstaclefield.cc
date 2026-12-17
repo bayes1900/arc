@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/core/obstaclefield.h>
+#include <manipulation/core/sdf.h>
 
 #include <env/sdfmap.h>
 

@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
-#include <grasp/skill/contactskill.h>
-#include <grasp/skill/reachskill.h>
-#include <grasp/skill/retreatskill.h>
+#include <manipulation/skills/contact.h>
+#include <manipulation/skills/reach.h>
+#include <manipulation/skills/retreat.h>
 
 namespace {
 
@@ -25,7 +25,7 @@ TEST(ReachSkillTest, OffsetsAlongTargetApproachAxis) {
 
     const arc::SkillOutput output = skill.tick(makeInput(0.0));
     EXPECT_EQ(output.status, arc::SkillStatus::RUNNING);
-    EXPECT_EQ(output.state, arc::GraspState::APPROACH_VISUAL);
+    EXPECT_EQ(output.state, arc::TaskState::APPROACH_VISUAL);
     EXPECT_EQ(output.goalMode, arc::GoalMode::Tool);
     EXPECT_FALSE(output.preGrasp);
     EXPECT_TRUE(output.active);
@@ -47,8 +47,8 @@ TEST(ReachSkillTest, RequiresStableAlignment) {
     aligned.now = 0.2;
     const arc::SkillOutput done = skill.tick(aligned);
     EXPECT_EQ(done.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(done.state, arc::GraspState::DONE);
-    EXPECT_EQ(done.result, arc::GraspResult::SUCCESS);
+    EXPECT_EQ(done.state, arc::TaskState::DONE);
+    EXPECT_EQ(done.result, arc::TaskResult::SUCCESS);
     EXPECT_FALSE(done.active);
 }
 
@@ -65,8 +65,8 @@ TEST(ReachSkillTest, FailsWhenTargetLost) {
     lost.now = 0.5;
     const arc::SkillOutput failed = skill.tick(lost);
     EXPECT_EQ(failed.status, arc::SkillStatus::FAILED);
-    EXPECT_EQ(failed.state, arc::GraspState::ABORT);
-    EXPECT_EQ(failed.result, arc::GraspResult::RETRYABLE);
+    EXPECT_EQ(failed.state, arc::TaskState::ABORT);
+    EXPECT_EQ(failed.result, arc::TaskResult::RETRYABLE);
     EXPECT_EQ(failed.detail, "target lost");
 }
 
@@ -90,7 +90,7 @@ TEST(ContactSkillTest, RampsOffsetAndHoldsUntilAligned) {
     skill.start(1, 0.0);
 
     const arc::SkillOutput first = skill.tick(makeInput(0.0));
-    EXPECT_EQ(first.state, arc::GraspState::ALIGN);
+    EXPECT_EQ(first.state, arc::TaskState::ALIGN);
     EXPECT_EQ(first.goalMode, arc::GoalMode::Tool);
     EXPECT_EQ(first.gripper, params.gripper);
     EXPECT_NEAR(first.eeOffset.z(), 0.2, 1e-9);
@@ -111,8 +111,8 @@ TEST(ContactSkillTest, RampsOffsetAndHoldsUntilAligned) {
     aligned.toolPosition = contactInput(0.8, params.endOffset).toolPosition;
     const arc::SkillOutput done = skill.tick(aligned);
     EXPECT_EQ(done.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(done.state, arc::GraspState::DONE);
-    EXPECT_EQ(done.result, arc::GraspResult::SUCCESS);
+    EXPECT_EQ(done.state, arc::TaskState::DONE);
+    EXPECT_EQ(done.result, arc::TaskResult::SUCCESS);
     EXPECT_NEAR(done.eeOffset.z(), -0.02, 1e-9);
 }
 
@@ -183,7 +183,7 @@ TEST(ContactSkillTest, CompletesOnLatchedTaskSuccess) {
     input.now = 0.5;
     const arc::SkillOutput done = skill.tick(input);
     EXPECT_EQ(done.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(done.result, arc::GraspResult::SUCCESS);
+    EXPECT_EQ(done.result, arc::TaskResult::SUCCESS);
 }
 
 TEST(ContactSkillTest, IgnoresTaskSuccessByDefault) {
@@ -211,7 +211,7 @@ TEST(ContactSkillTest, TimesOutWithoutAlignment) {
     input.now = 0.6;
     const arc::SkillOutput failed = skill.tick(input);
     EXPECT_EQ(failed.status, arc::SkillStatus::FAILED);
-    EXPECT_EQ(failed.result, arc::GraspResult::RETRYABLE);
+    EXPECT_EQ(failed.result, arc::TaskResult::RETRYABLE);
     EXPECT_EQ(failed.detail, "contact timeout");
 }
 
@@ -282,8 +282,8 @@ TEST(RetreatSkillTest, FollowsLocalOffsetVector) {
     input.now = 1.2;
     const arc::SkillOutput done = skill.tick(input);
     EXPECT_EQ(done.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(done.state, arc::GraspState::DONE);
-    EXPECT_EQ(done.result, arc::GraspResult::SUCCESS);
+    EXPECT_EQ(done.state, arc::TaskState::DONE);
+    EXPECT_EQ(done.result, arc::TaskResult::SUCCESS);
 }
 
 TEST(RetreatSkillTest, RampsBackThenCompletes) {
@@ -296,7 +296,7 @@ TEST(RetreatSkillTest, RampsBackThenCompletes) {
     skill.start(1, 0.0);
 
     const arc::SkillOutput first = skill.tick(makeInput(0.0));
-    EXPECT_EQ(first.state, arc::GraspState::RETREAT);
+    EXPECT_EQ(first.state, arc::TaskState::RETREAT);
     EXPECT_EQ(first.goalMode, arc::GoalMode::Tool);
     EXPECT_NEAR(first.eeOffset.z(), -0.02, 1e-9);
 
@@ -306,8 +306,8 @@ TEST(RetreatSkillTest, RampsBackThenCompletes) {
     EXPECT_EQ(skill.tick(makeInput(1.1)).status, arc::SkillStatus::RUNNING);
     const arc::SkillOutput done = skill.tick(makeInput(1.2));
     EXPECT_EQ(done.status, arc::SkillStatus::DONE);
-    EXPECT_EQ(done.state, arc::GraspState::DONE);
-    EXPECT_EQ(done.result, arc::GraspResult::SUCCESS);
+    EXPECT_EQ(done.state, arc::TaskState::DONE);
+    EXPECT_EQ(done.result, arc::TaskResult::SUCCESS);
     EXPECT_NEAR(done.eeOffset.z(), 0.25, 1e-9);
 }
 

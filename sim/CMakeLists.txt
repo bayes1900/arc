@@ -233,7 +233,7 @@ if(TARGET arc::arc_grasp_mpc AND TARGET arc::arc_grasp_mpc_underactuated)
   endif()
 
   add_executable(grasp_node
-    src/graspnode.cc
+    src/manipulation.cc
   )
 
   target_include_directories(grasp_node PRIVATE include)

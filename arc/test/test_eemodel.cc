@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/mpc/eemodel.h>
+#include <manipulation/kinematics/kinematics.h>
 
 #include <cmath>
 

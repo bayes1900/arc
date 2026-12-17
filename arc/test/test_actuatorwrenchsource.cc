@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <grasp/wrench/actuatorwrenchsource.h>
+#include <manipulation/wrench/actuator.h>
 
 TEST(ActuatorWrenchSourceTest, BufferedSourceRoundTripsSample) {
     arc::BufferedActuatorWrenchSource source;

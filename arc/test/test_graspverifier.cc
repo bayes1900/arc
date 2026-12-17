@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <base/misc.h>
-#include <grasp/mission/graspverifier.h>
+#include <manipulation/safety/verifier.h>
 
 namespace {
 
