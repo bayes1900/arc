@@ -129,8 +129,6 @@ public:
         lastGoodPosition_.setZero();
         jointRamp_.setZero();
         hasJointRamp_ = false;
-        preSolveMs_ = 0.0;
-        updateMs_ = 0.0;
         lastSequence_ = MpcReferenceSequence{};
         toolIntegral_.setZero();
         hasLastSequence_ = false;
@@ -139,7 +137,6 @@ public:
         hasLastJointCommand_ = false;
         esdfSampler_.clearExclusion();
         minClearance_ = std::numeric_limits<double>::infinity();
-        minHorizonClearance_ = std::numeric_limits<double>::infinity();
         clearanceValid_ = false;
         avoidanceReplanRequested_ = false;
         if (mpc_) {
@@ -313,8 +310,6 @@ public:
             hasCommittedTarget_ = true;
         }
         const TaskTarget& activeTarget = hasCommittedTarget_ ? committedTarget_ : target;
-        const auto updateStart = std::chrono::steady_clock::now();
-
         const EeState ee = kinematics_.forwardKinematics(state, false);
         const EeState toolNow = kinematics_.forwardKinematics(state, true);
         const double baseYawNow = misc::rpyFromQuaternion(state.orientation)[2];
@@ -384,7 +379,6 @@ public:
             mpc_->setArmReactionTorque(armReactionTorque_(state));
         }
 
-        preSolveMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count();
         if (mpc_ == nullptr || !mpc_->solve(state, sequence, command)) {
             command = hoverCommand(state, dt, &state.position);
             command.gripper = gripperCommand; ++ consecutiveMpcFailures_;
@@ -402,7 +396,6 @@ public:
         hasLastSequence_ = true;
         shapeCommand_(state, dt, command);
         command.gripper = gripperCommand;
-        updateMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count();
         return true;
     }
     bool hold(const UamState& state, double dt, double gripper, UamCommand& command) {
@@ -570,20 +563,11 @@ public:
     double solveTimeMs() const {
         return mpc_ != nullptr ? mpc_->solveTimeMs() : 0.0;
     }
-    double preSolveMs() const {
-        return preSolveMs_;
-    }
-    double updateMs() const {
-        return updateMs_;
-    }
     int solverStatus() const {
         return mpc_ != nullptr ? mpc_->lastStatus() : -1;
     }
     const UamKinematics& kinematics() const {
         return kinematics_;
-    }
-    bool recoveryActive() const {
-        return recoveryActive_;
     }
     const GoalBuilder& goalBuilder() const {
         return goalBuilder_;
@@ -593,9 +577,6 @@ public:
     }
     double minClearance() const {
         return minClearance_;
-    }
-    double minHorizonClearance() const {
-        return minHorizonClearance_;
     }
     bool clearanceValid() const {
         return clearanceValid_;
@@ -693,7 +674,6 @@ private:
     void applyAvoidance_(MpcReferenceSequence& sequence, const UamState& state, const EeState& ee) {
         const Vec4d freeLinearization(config_.avoidanceBand, 0.0, 0.0, 0.0);
         minClearance_ = std::numeric_limits<double>::infinity();
-        minHorizonClearance_ = std::numeric_limits<double>::infinity();
         clearanceValid_ = false;
         avoidanceReplanRequested_ = false;
         if (!config_.obstacleAvoidanceEnabled || !esdfSampler_.enabled()) {
@@ -719,7 +699,6 @@ private:
             const bool baseValid = esdfSampler_.sample(reference.basePosition, baseLinearization, baseDistance);
             const bool eeValid = esdfSampler_.sample(reference.eePosition, eeLinearization, eeDistance);
             if (baseValid) {
-                minHorizonClearance_ = std::min(minHorizonClearance_, baseDistance);
                 if (baseDistance < replanClearance) {
                     avoidanceReplanRequested_ = true;
                 }
@@ -752,7 +731,6 @@ private:
                 previousShift = shift;
             }
             if (eeValid) {
-                minHorizonClearance_ = std::min(minHorizonClearance_, eeDistance);
                 if (eeDistance < replanClearance) {
                     avoidanceReplanRequested_ = true;
                 }
@@ -825,8 +803,6 @@ private:
     double lastUpdateNow_{-1.0};
     bool hasLastGood_{false};
     Vec3d lastGoodPosition_{Vec3d::Zero()};
-    double preSolveMs_{0.0};
-    double updateMs_{0.0};
     Vec4d jointRamp_{Vec4d::Zero()};
     bool hasJointRamp_{false};
     mutable MpcReferenceSequence lastSequence_{};
@@ -839,7 +815,6 @@ private:
     bool payloadAttached_{false};
     WrenchEstimate disturbance_;
     double minClearance_{std::numeric_limits<double>::infinity()};
-    double minHorizonClearance_{std::numeric_limits<double>::infinity()};
     bool clearanceValid_{false};
     bool avoidanceReplanRequested_{false};
 };

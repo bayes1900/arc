@@ -194,12 +194,10 @@ private:
         const double controlDt = measuredDt_ > 0.0 ? measuredDt_ : options_.controlDt;
 
         UamState solveState = state;
-        bool predictedActive = false;
         if (options_.actuationLatency > 0.0) {
             UamState predicted;
             if (predictState_(state, predicted)) {
                 solveState = predicted;
-                predictedActive = true;
             }
         }
         std::array<double, uam_mpc_underactuated_generated::NX> x0 = makeState_(solveState);

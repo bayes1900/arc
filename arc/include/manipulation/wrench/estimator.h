@@ -41,9 +41,6 @@ public:
     const Vec3d& rawForce() const {
         return rawForce_;
     }
-    const Vec3d& rawTorque() const {
-        return rawTorque_;
-    }
     bool rawValid() const {
         return rawValid_;
     }
@@ -58,7 +55,6 @@ public:
         forceOffset_.setZero();
         torqueOffset_.setZero();
         rawForce_.setZero();
-        rawTorque_.setZero();
         rawValid_ = false;
         forceSum_.setZero();
         torqueSum_.setZero();
@@ -94,7 +90,6 @@ public:
         const Vec3d torqueRaw = params_.inertia.cwiseProduct(filteredAngularAcceleration_)
             + state.angularVelocity.cross(params_.inertia.cwiseProduct(state.angularVelocity)) - command.torque;
         rawForce_ = forceRaw;
-        rawTorque_ = torqueRaw;
         rawValid_ = true;
         filteredForce_ = lowPass_(filteredForce_, forceRaw, dt, params_.forceFilterTau);
         filteredTorque_ = lowPass_(filteredTorque_, torqueRaw, dt, params_.torqueFilterTau);
@@ -213,7 +208,6 @@ private:
     Vec3d filteredAcceleration_{Vec3d::Zero()};
     Vec3d filteredAngularAcceleration_{Vec3d::Zero()};
     Vec3d rawForce_{Vec3d::Zero()};
-    Vec3d rawTorque_{Vec3d::Zero()};
     bool rawValid_{false};
     Vec3d filteredForce_{Vec3d::Zero()};
     Vec3d filteredTorque_{Vec3d::Zero()};

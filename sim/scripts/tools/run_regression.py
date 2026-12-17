@@ -54,7 +54,6 @@ class TrialRecorder(Node):
         GraspState.STATE_IDLE: "IDLE",
         GraspState.STATE_SEARCH: "SEARCH",
         GraspState.STATE_TRACK: "TRACK",
-        GraspState.STATE_APPROACH_GLOBAL: "APPROACH_GLOBAL",
         GraspState.STATE_APPROACH_VISUAL: "APPROACH_VISUAL",
         GraspState.STATE_ALIGN: "ALIGN",
         GraspState.STATE_CLOSE: "CLOSE",
@@ -94,8 +93,6 @@ class TrialRecorder(Node):
         self.baselineZ = None
         self.peakZ = None
         self.finalZ = None
-        self.maxPositionError = 0.0
-        self.maxOrientationError = 0.0
         self.lastState = None
         self.finalState = None
         self.finalDetail = ""
@@ -271,17 +268,11 @@ class TrialRecorder(Node):
                 "state": state,
                 "name": self.STATE_NAMES.get(state, str(state)),
                 "result": int(message.result),
-                "position_error": round(float(message.position_error), 5),
-                "orientation_error": round(float(message.orientation_error), 5),
                 "detail": str(message.detail),
             }
             if stamp is not None and self.startStamp is not None:
                 transition["t_sim"] = round(stamp - self.startStamp, 3)
             self.transitions.append(transition)
-            self.maxPositionError = max(
-                self.maxPositionError, float(message.position_error))
-            self.maxOrientationError = max(
-                self.maxOrientationError, float(message.orientation_error))
             if state in self.TERMINAL_STATES:
                 self.finished = True
                 self.finalState = state
@@ -442,8 +433,6 @@ class TrialRecorder(Node):
             "max_tilt": round(self.maxTilt, 4),
             "max_acceleration": round(self.maxAcceleration, 4),
             "max_torque": round(self.maxTorque, 4),
-            "max_position_error": self.maxPositionError,
-            "max_orientation_error": self.maxOrientationError,
             "task_name": self.taskName,
             "task_status_received": self.taskStatusReceived,
             "task_success": (

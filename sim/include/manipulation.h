@@ -628,8 +628,8 @@ private:
         } else if (msg->valid && targetWasHigh_ && !aboveMinZ) {
             targetWasHigh_ = false;
             if (taskScript_ != nullptr) {
-                const TaskState missionState = taskScript_->state();
-                if (missionState != TaskState::IDLE && missionState != TaskState::DONE && missionState != TaskState::ABORT) {
+                const TaskState taskState = taskScript_->state();
+                if (taskState != TaskState::IDLE && taskState != TaskState::DONE && taskState != TaskState::ABORT) {
                     taskScript_->abort(now, TaskResult::FATAL, "object dropped");
                 }
             }
@@ -796,9 +796,9 @@ private:
         }
 
         if (controller_ != nullptr && taskScript_ != nullptr && wrenchEstimator_.params().enabled) {
-            const TaskState missionState = taskScript_->state();
-            const bool allowCalibration = missionState == TaskState::IDLE
-                || missionState == TaskState::SEARCH;
+            const TaskState taskState = taskScript_->state();
+            const bool allowCalibration = taskState == TaskState::IDLE
+                || taskState == TaskState::SEARCH;
             UamCommand estimatorCommand = hasLastUamCommand_ ? lastUamCommand_ : UamCommand();
             if (actuatorWrenchEnabled_ && actuatorWrenchSource_.fresh(now, actuatorWrenchTimeout_)) {
                 const ActuatorWrenchSample actuator = actuatorWrenchSource_.sample();
@@ -934,10 +934,10 @@ private:
             command.gripper = output.gripper;
         } else {
             output = taskScript_->tick(skillInput);
-            if (output.state == TaskState::LIFT && lastMissionState_ != TaskState::LIFT && verifier_ != nullptr) {
+            if (output.state == TaskState::LIFT && lastTaskState_ != TaskState::LIFT && verifier_ != nullptr) {
                 verifier_->reset();
             }
-            lastMissionState_ = output.state;
+            lastTaskState_ = output.state;
             bool solved = false;
             if (output.active && targetValid && controller_ != nullptr && controller_->initialized()) {
                 solved = controller_->update(state_, now, measuredDt, output.gripper, output.preGrasp, output.eeOffset, output.state, command, output.goalMode);
@@ -1126,7 +1126,7 @@ private:
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointSub_;
     rclcpp::Subscription<arcmsgs::msg::TargetPose>::SharedPtr targetSub_;
-    TaskState lastMissionState_{TaskState::IDLE};
+    TaskState lastTaskState_{TaskState::IDLE};
     bool warmUpEnabled_{true};
     double warmUpInterval_{0.05};
     double warmUpMaxStateAge_{0.1};

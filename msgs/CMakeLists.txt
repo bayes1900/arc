@@ -27,7 +27,6 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/AttitudeCommand.msg"
   "msg/GraspCommand.msg"
   "msg/GraspState.msg"
-  "msg/GraspMetrics.msg"
   "msg/LioStatus.msg"
   "msg/ActuatorWrench.msg"
   "msg/WrenchEstimate.msg"
