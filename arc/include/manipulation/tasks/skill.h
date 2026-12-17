@@ -35,6 +35,7 @@ struct SkillOutput {
     bool preGrasp{true};
     Vec3d eeOffset{Vec3d::Zero()};
     GoalMode goalMode{GoalMode::Grasp};
+    bool autoRetry{false};
     std::string detail;
 };
 
@@ -51,6 +52,9 @@ struct Skill {
         return TaskState::SEARCH;
     }
     virtual std::string detail() const {
+        return {};
+    }
+    virtual SkillOutput initialOutput() const {
         return {};
     }
     virtual SkillOutput tick(const SkillInput& input) = 0;

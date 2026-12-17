@@ -484,19 +484,19 @@ if(BUILD_TESTING)
     target_link_libraries(test_attitudecontroller arc_grasp)
   endif()
 
-  ament_add_gtest(test_graspmission test/test_graspmission.cc)
-  if(TARGET test_graspmission)
-    target_link_libraries(test_graspmission arc_grasp)
+  ament_add_gtest(test_graspskills test/test_graspskills.cc)
+  if(TARGET test_graspskills)
+    target_link_libraries(test_graspskills arc_grasp)
+  endif()
+
+  ament_add_gtest(test_taskfactory test/test_taskfactory.cc)
+  if(TARGET test_taskfactory)
+    target_link_libraries(test_taskfactory arc_grasp)
   endif()
 
   ament_add_gtest(test_skill test/test_skill.cc)
   if(TARGET test_skill)
     target_link_libraries(test_skill arc_grasp)
-  endif()
-
-  ament_add_gtest(test_graspskill test/test_graspskill.cc)
-  if(TARGET test_graspskill)
-    target_link_libraries(test_graspskill arc_grasp)
   endif()
 
   ament_add_gtest(test_contactskills test/test_contactskills.cc)

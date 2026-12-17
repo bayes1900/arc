@@ -2,9 +2,6 @@
 
 #include <base/iarc.h>
 
-#include <algorithm>
-#include <cmath>
-
 namespace arc {
 
 class ObstacleField {

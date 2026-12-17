@@ -17,6 +17,7 @@ struct RetreatSkillParams {
     double duration{1.0};
     double holdDuration{0.1};
     double gripper{1.0};
+    GoalMode goalMode{GoalMode::Tool};
 };
 
 class RetreatSkill : public Skill {
@@ -77,7 +78,7 @@ private:
         output.active = true;
         output.preGrasp = false;
         output.eeOffset = Vec3d::Zero();
-        output.goalMode = GoalMode::Tool;
+        output.goalMode = params_.goalMode;
         output.detail = "retreat";
         return output;
     }

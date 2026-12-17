@@ -5,14 +5,22 @@
 
 namespace arc {
 
+struct TaskScriptConfig {
+    bool autoRetry{false};
+    int maxRetries{-1};
+    std::string retryDetail;
+};
+
 class TaskScript {
 public:
-    explicit TaskScript(std::vector<std::unique_ptr<Skill>> skills = {})
+    explicit TaskScript(std::vector<std::unique_ptr<Skill>> skills = {}, const TaskScriptConfig& config = TaskScriptConfig())
         : skills_(std::move(skills))
+        , config_(config)
     {}
     void start(int targetId, double now) {
         targetId_ = targetId;
         index_ = 0;
+        attempts_ = 0;
         active_ = !skills_.empty();
         aborted_ = false;
         done_ = false;
@@ -39,12 +47,25 @@ public:
             abort(now, TaskResult::RETRYABLE, "retry limit reached");
             return;
         }
+        if (config_.maxRetries >= 0 && attempts_ >= config_.maxRetries) {
+            active_ = false;
+            aborted_ = true;
+            done_ = false;
+            state_ = TaskState::ABORT;
+            result_ = TaskResult::RETRYABLE;
+            detail_ = "retry limit reached";
+            lastOutput_.active = false;
+            return;
+        }
+        if (config_.maxRetries >= 0) {
+            ++ attempts_;
+        }
         index_ = 0;
         active_ = true;
         aborted_ = false;
         done_ = false;
         result_ = TaskResult::RETRYABLE;
-        detail_.clear();
+        detail_ = config_.retryDetail;
         state_ = skills_[0]->retry(now);
         if (state_ == TaskState::ABORT) {
             active_ = false;
@@ -56,6 +77,7 @@ public:
     void reset(double now) {
         targetId_ = -1;
         index_ = 0;
+        attempts_ = 0;
         active_ = false;
         aborted_ = false;
         done_ = false;
@@ -102,6 +124,36 @@ public:
         if (current.targetId < 0) {
             current.targetId = targetId_;
         }
+        if (current.status == SkillStatus::FAILED && config_.autoRetry
+            && current.result == TaskResult::RETRYABLE && current.autoRetry) {
+            if (config_.maxRetries >= 0 && attempts_ >= config_.maxRetries) {
+                current.detail = "retry limit reached";
+            } else {
+                if (config_.maxRetries >= 0) {
+                    ++ attempts_;
+                }
+                index_ = 0;
+                for (auto& skill : skills_) {
+                    skill->reset(input.now);
+                }
+                active_ = true;
+                aborted_ = false;
+                done_ = false;
+                state_ = TaskState::SEARCH;
+                result_ = TaskResult::RETRYABLE;
+                detail_ = config_.retryDetail;
+                SkillOutput retryOutput = skills_[0]->initialOutput();
+                retryOutput.status = SkillStatus::RUNNING;
+                retryOutput.state = TaskState::SEARCH;
+                retryOutput.result = TaskResult::RETRYABLE;
+                retryOutput.targetId = targetId_;
+                retryOutput.detail = detail_;
+                retryOutput.active = false;
+                retryOutput.autoRetry = false;
+                lastOutput_ = retryOutput;
+                return retryOutput;
+            }
+        }
         if (current.status == SkillStatus::DONE) {
             active_ = false;
             done_ = true;
@@ -135,8 +187,10 @@ public:
 
 private:
     std::vector<std::unique_ptr<Skill>> skills_;
+    TaskScriptConfig config_;
     std::size_t index_{0};
     int targetId_{-1};
+    int attempts_{0};
     bool active_{false};
     bool aborted_{false};
     bool done_{false};

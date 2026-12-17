@@ -4,13 +4,11 @@
 
 #include <manipulation/control/attitude.h>
 #include <manipulation/control/controller.h>
-#include <manipulation/tasks/mission.h>
 #include <manipulation/safety/verifier.h>
 #include <manipulation/safety/safety.h>
-#include <manipulation/skills/contact.h>
-#include <manipulation/skills/grasp.h>
-#include <manipulation/skills/reach.h>
-#include <manipulation/skills/retreat.h>
+#include <manipulation/tasks/params.h>
+#include <manipulation/tasks/profile.h>
+#include <manipulation/tasks/factory.h>
 #include <manipulation/tasks/script.h>
 #include <manipulation/perception/map.h>
 #include <manipulation/wrench/actuator.h>
@@ -67,46 +65,10 @@ private:
         baseFrame_ = node_->declare_parameter<std::string>("base_frame", "base_link");
         worldFrame_ = node_->declare_parameter<std::string>("world_frame", "world");
         lioStatusTopic_ = node_->declare_parameter<std::string>("lio_status_topic", "");
-        preGrasp_ = node_->declare_parameter<bool>("pre_grasp", true);
         mass_ = node_->declare_parameter<double>("mass", 4.3);
         hoverThrustScale_ = node_->declare_parameter<double>("hover_thrust_scale", 1.0);
         doneMpcHold_ = node_->declare_parameter<bool>("done_mpc_hold", false);
-        taskType_ = node_->declare_parameter<std::string>("task_type", "grasp");
-        toolMode_ = !taskType_.empty() && taskType_ != "grasp";
-        toolReachOffset_ = node_->declare_parameter<double>("tool_reach_offset", 0.25);
-        toolReachStableDuration_ = node_->declare_parameter<double>("tool_reach_stable_duration", 0.15);
-        toolReachTimeout_ = node_->declare_parameter<double>("tool_reach_timeout", 10.0);
-        toolContactDepth_ = node_->declare_parameter<double>("tool_contact_depth", 0.02);
-        toolContactDuration_ = node_->declare_parameter<double>("tool_contact_duration", 0.5);
-        toolContactStableDuration_ = node_->declare_parameter<double>("tool_contact_stable_duration", 0.1);
-        toolContactHoldDuration_ = node_->declare_parameter<double>("tool_contact_hold_duration", 0.4);
-        toolContactTimeout_ = node_->declare_parameter<double>("tool_contact_timeout", 6.0);
-        toolContactAlongTolerance_ = node_->declare_parameter<double>("tool_contact_along_tolerance", 0.006);
-        toolContactLateralTolerance_ = node_->declare_parameter<double>("tool_contact_lateral_tolerance", 0.025);
-        toolContactRotationTolerance_ = node_->declare_parameter<double>("tool_contact_rotation_tolerance", 0.1);
-        toolContactUseTaskSuccess_ = node_->declare_parameter<bool>("tool_contact_use_task_success", false);
-        taskStatusTopic_ = node_->declare_parameter<std::string>("task_status_topic", "sim/task_status");
-        toolRetreatDistance_ = node_->declare_parameter<double>("tool_retreat_distance", 0.25);
-        toolRetreatDuration_ = node_->declare_parameter<double>("tool_retreat_duration", 1.0);
-        toolTargetLostTimeout_ = node_->declare_parameter<double>("tool_target_lost_timeout", 0.5);
-        const auto declareVec3 = [this](const std::string& name, const Vec3d& fallback) {
-            const std::vector<double> values = node_->declare_parameter<std::vector<double>>(
-                name, std::vector<double>{fallback.x(), fallback.y(), fallback.z()});
-            if (values.size() != 3) {
-                return fallback;
-            }
-            return Vec3d(values[0], values[1], values[2]);
-        };
-        pullLeverStartOffset_ = declareVec3("pull_lever_start_offset", Vec3d(0.0, 0.10, -0.09));
-        pullLeverDirection_ = declareVec3("pull_lever_direction", Vec3d(0.0, -1.0, -0.4));
-        pullLeverDistance_ = node_->declare_parameter<double>("pull_lever_distance", 0.30);
-        pullLeverDuration_ = node_->declare_parameter<double>("pull_lever_duration", 3.0);
-        pullLeverTimeout_ = node_->declare_parameter<double>("pull_lever_timeout", 12.0);
-        pushSliderStartOffset_ = declareVec3("push_slider_start_offset", Vec3d(0.057, 0.0, -0.01));
-        pushSliderDirection_ = declareVec3("push_slider_direction", Vec3d(-1.0, 0.0, 0.0));
-        pushSliderDistance_ = node_->declare_parameter<double>("push_slider_distance", 1.02);
-        pushSliderDuration_ = node_->declare_parameter<double>("push_slider_duration", 7.0);
-        pushSliderTimeout_ = node_->declare_parameter<double>("push_slider_timeout", 15.0);
+        loadTaskParams_();
 
         jointNames_ = node_->declare_parameter<std::vector<std::string>>(
             "joint_names",
@@ -197,12 +159,9 @@ private:
         config.toolGoalSnapDistance = node_->declare_parameter<double>("tool_goal_snap_distance", 0.0);
         config.toolIntegralGain = node_->declare_parameter<double>("tool_integral_gain", 0.0);
         config.toolIntegralLimit = node_->declare_parameter<double>("tool_integral_limit", 0.0);
-        config.toolIntegralAxisInTarget = declareVec3(
-            "tool_integral_axis", Vec3d(0.0, 0.0, -1.0));
-        if (taskType_ == "push_slider") {
-            config.toolIntegralAxisInTarget = declareVec3(
-                "push_slider_integral_axis", Vec3d(-1.0, 0.0, 0.0));
-        }
+        config.toolIntegralAxisInTarget = profile_.hasIntegralAxisOverride
+            ? profile_.toolIntegralAxisInTarget
+            : taskParams_.toolIntegralAxis;
         config.lockTargetYaw = node_->declare_parameter<bool>("lock_target_yaw", false);
         config.maxTargetAge = node_->declare_parameter<double>("max_target_age", 0.15);
         maxTargetAge_ = config.maxTargetAge;
@@ -279,23 +238,6 @@ private:
         attitudeParams.maxThrust = config.underact.maxThrust;
         attitudeController_ = std::make_unique<AttitudeController>(attitudeParams);
 
-        missionConfig_.preGrasp = preGrasp_;
-        missionConfig_.targetStableDuration = node_->declare_parameter<double>("target_stable_duration", 0.3);
-        missionConfig_.targetLostTimeout = node_->declare_parameter<double>("target_lost_timeout", 0.5);
-        missionConfig_.approachTimeout = node_->declare_parameter<double>("approach_timeout", 10.0);
-        missionConfig_.alignTimeout = node_->declare_parameter<double>("align_timeout", 5.0);
-        missionConfig_.alignStableDuration = node_->declare_parameter<double>("align_stable_duration", 0.2);
-        missionConfig_.closeTimeout = node_->declare_parameter<double>("close_timeout", 1.0);
-        missionConfig_.liftDuration = node_->declare_parameter<double>("lift_duration", 1.0);
-        missionConfig_.minLiftDuration = node_->declare_parameter<double>("min_lift_duration", 0.3);
-        missionConfig_.liftHeight = node_->declare_parameter<double>("lift_height", 0.05);
-        missionConfig_.verifyTimeout = node_->declare_parameter<double>("verify_timeout", 1.5);
-        missionConfig_.placeDuration = node_->declare_parameter<double>("place_duration", 1.0);
-        missionConfig_.retreatDuration = node_->declare_parameter<double>("retreat_duration", 1.0);
-        missionConfig_.maxRetries = node_->declare_parameter<int>("max_retries", 3);
-        missionConfig_.gripperOpen = node_->declare_parameter<double>("gripper_open", 1.0);
-        missionConfig_.gripperClosed = node_->declare_parameter<double>("gripper_closed", 0.0);
-        missionConfig_.gripperClosedPosition = node_->declare_parameter<double>("gripper_closed_position", 0.01);
         payloadMass_ = node_->declare_parameter<double>("payload_mass", 0.05);
         payloadCom_ = Vec3d(
             node_->declare_parameter<double>("payload_com_x", 0.0),
@@ -364,10 +306,10 @@ private:
             wrenchBackend_ = "analytic";
         }
 #endif
-        taskScript_ = std::make_unique<TaskScript>(makeSkills_());
+        taskScript_ = std::make_unique<TaskScript>(std::move(profile_.skills), profile_.scriptConfig);
 
         GraspVerifierConfig verifierConfig;
-        verifierConfig.closedPosition = missionConfig_.gripperClosedPosition;
+        verifierConfig.closedPosition = taskParams_.gripperClosedPosition;
         verifierConfig.stableDuration = node_->declare_parameter<double>("verify_stable_duration", 0.2);
         verifierConfig.minEffort = node_->declare_parameter<double>("verify_min_effort", 0.0);
         verifierConfig.requireEffort = node_->declare_parameter<bool>("verify_require_effort", false);
@@ -387,6 +329,67 @@ private:
         safetyConfig.lioAbortTimeout = node_->declare_parameter<double>("lio_abort_timeout", 5.0);
         safetyConfig.clearanceHoldThreshold = node_->declare_parameter<double>("safety_clearance_hold", 0.06);
         safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig, config.grasp);
+    }
+    void loadTaskParams_() {
+        const auto declareVec3 = [this](const std::string& name, const Vec3d& fallback) {
+            const std::vector<double> values = node_->declare_parameter<std::vector<double>>(
+                name, std::vector<double>{fallback.x(), fallback.y(), fallback.z()});
+            if (values.size() != 3) {
+                return fallback;
+            }
+            return Vec3d(values[0], values[1], values[2]);
+        };
+        taskStatusTopic_ = node_->declare_parameter<std::string>("task_status_topic", "sim/task_status");
+        taskParams_.gripperOpen = node_->declare_parameter<double>("gripper_open", 1.0);
+        taskParams_.gripperClosed = node_->declare_parameter<double>("gripper_closed", 0.0);
+        taskParams_.gripperClosedPosition = node_->declare_parameter<double>("gripper_closed_position", 0.01);
+        taskParams_.grasp.preGrasp = node_->declare_parameter<bool>("pre_grasp", true);
+        taskParams_.grasp.targetStableDuration = node_->declare_parameter<double>("target_stable_duration", 0.3);
+        taskParams_.grasp.targetLostTimeout = node_->declare_parameter<double>("target_lost_timeout", 0.5);
+        taskParams_.grasp.approachTimeout = node_->declare_parameter<double>("approach_timeout", 10.0);
+        taskParams_.grasp.alignTimeout = node_->declare_parameter<double>("align_timeout", 5.0);
+        taskParams_.grasp.alignStableDuration = node_->declare_parameter<double>("align_stable_duration", 0.2);
+        taskParams_.grasp.closeTimeout = node_->declare_parameter<double>("close_timeout", 1.0);
+        taskParams_.grasp.liftDuration = node_->declare_parameter<double>("lift_duration", 1.0);
+        taskParams_.grasp.minLiftDuration = node_->declare_parameter<double>("min_lift_duration", 0.3);
+        taskParams_.grasp.verifyTimeout = node_->declare_parameter<double>("verify_timeout", 1.5);
+        taskParams_.grasp.placeDuration = node_->declare_parameter<double>("place_duration", 1.0);
+        taskParams_.grasp.retreatDuration = node_->declare_parameter<double>("retreat_duration", 1.0);
+        taskParams_.grasp.liftHeight = node_->declare_parameter<double>("lift_height", 0.05);
+        taskParams_.grasp.maxRetries = node_->declare_parameter<int>("max_retries", 3);
+        ToolTaskParams& tool = taskParams_.tool;
+        tool.reachOffset = node_->declare_parameter<double>("tool_reach_offset", 0.25);
+        tool.reachStableDuration = node_->declare_parameter<double>("tool_reach_stable_duration", 0.15);
+        tool.reachTimeout = node_->declare_parameter<double>("tool_reach_timeout", 10.0);
+        tool.contactDepth = node_->declare_parameter<double>("tool_contact_depth", 0.02);
+        tool.contactDuration = node_->declare_parameter<double>("tool_contact_duration", 0.5);
+        tool.contactStableDuration = node_->declare_parameter<double>("tool_contact_stable_duration", 0.1);
+        tool.contactHoldDuration = node_->declare_parameter<double>("tool_contact_hold_duration", 0.4);
+        tool.contactTimeout = node_->declare_parameter<double>("tool_contact_timeout", 6.0);
+        tool.contactAlongTolerance = node_->declare_parameter<double>("tool_contact_along_tolerance", 0.006);
+        tool.contactLateralTolerance = node_->declare_parameter<double>("tool_contact_lateral_tolerance", 0.025);
+        tool.contactRotationTolerance = node_->declare_parameter<double>("tool_contact_rotation_tolerance", 0.1);
+        tool.contactUseTaskSuccess = node_->declare_parameter<bool>("tool_contact_use_task_success", false);
+        tool.retreatDistance = node_->declare_parameter<double>("tool_retreat_distance", 0.25);
+        tool.retreatDuration = node_->declare_parameter<double>("tool_retreat_duration", 1.0);
+        tool.targetLostTimeout = node_->declare_parameter<double>("tool_target_lost_timeout", 0.5);
+        tool.pullLeverStartOffset = declareVec3("pull_lever_start_offset", Vec3d(0.0, 0.10, -0.09));
+        tool.pullLeverDirection = declareVec3("pull_lever_direction", Vec3d(0.0, -1.0, -0.4));
+        tool.pullLeverDistance = node_->declare_parameter<double>("pull_lever_distance", 0.30);
+        tool.pullLeverDuration = node_->declare_parameter<double>("pull_lever_duration", 3.0);
+        tool.pullLeverTimeout = node_->declare_parameter<double>("pull_lever_timeout", 12.0);
+        tool.pushSliderStartOffset = declareVec3("push_slider_start_offset", Vec3d(0.057, 0.0, -0.01));
+        tool.pushSliderDirection = declareVec3("push_slider_direction", Vec3d(-1.0, 0.0, 0.0));
+        tool.pushSliderDistance = node_->declare_parameter<double>("push_slider_distance", 1.02);
+        tool.pushSliderDuration = node_->declare_parameter<double>("push_slider_duration", 7.0);
+        tool.pushSliderTimeout = node_->declare_parameter<double>("push_slider_timeout", 15.0);
+        taskParams_.toolIntegralAxis = declareVec3("tool_integral_axis", Vec3d(0.0, 0.0, -1.0));
+        taskParams_.pushSliderIntegralAxis = declareVec3("push_slider_integral_axis", Vec3d(-1.0, 0.0, 0.0));
+        const std::string taskType = node_->declare_parameter<std::string>("task_type", "grasp");
+        profile_ = TaskFactory::build(taskType, taskParams_);
+        if (!taskType.empty() && profile_.name != taskType) {
+            RCLCPP_WARN(node_->get_logger(), "unknown task_type=%s, falling back to grasp", taskType.c_str());
+        }
     }
     void loadArmDynamicsParams_() {
         for (int i = 0; i < 4; ++ i) {
@@ -416,8 +419,9 @@ private:
             node_->declare_parameter<double>("gravity_z", -9.81));
     }
     void initRos_() {
-        const size_t odomQueueDepth = toolMode_ ? 2 : 20;
-        const size_t jointQueueDepth = toolMode_ ? 2 : 50;
+        const bool syncedPoll = profile_.controlMode == TaskControlMode::SyncedPoll;
+        const size_t odomQueueDepth = syncedPoll ? 2 : 20;
+        const size_t jointQueueDepth = syncedPoll ? 2 : 50;
         odomSub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
             "odom_world", odomQueueDepth,
             [this](const nav_msgs::msg::Odometry::SharedPtr msg) { onOdom_(msg); });
@@ -438,7 +442,7 @@ private:
                 actuatorWrenchTopic_, 10,
                 [this](const arcmsgs::msg::ActuatorWrench::SharedPtr msg) { onActuatorWrench_(msg); });
         }
-        if (!taskType_.empty() && taskType_ != "grasp" && !taskStatusTopic_.empty()) {
+        if (profile_.usesTaskStatus && !taskStatusTopic_.empty()) {
             taskStatusSub_ = node_->create_subscription<arcmsgs::msg::TaskStatus>(
                 taskStatusTopic_, 10,
                 [this](const arcmsgs::msg::TaskStatus::SharedPtr msg) { onTaskStatus_(msg); });
@@ -458,7 +462,7 @@ private:
         eePosePub_ = node_->create_publisher<geometry_msgs::msg::PoseStamped>("grasp/ee_pose", 10);
         wrenchEstPub_ = node_->create_publisher<arcmsgs::msg::WrenchEstimate>("grasp/wrench", 10);
 
-        if (toolMode_) {
+        if (syncedPoll) {
             const double pollRate = std::max(controlRate_, 200.0);
             controlTimer_ = node_->create_wall_timer(
                 std::chrono::duration<double>(1.0 / pollRate), [this]() { tryControlNow_(); });
@@ -468,7 +472,7 @@ private:
         }
     }
     void onTaskStatus_(const arcmsgs::msg::TaskStatus::SharedPtr msg) {
-        if (msg->success && msg->task == taskType_) {
+        if (msg->success && msg->task == profile_.name) {
             taskSuccessLatched_ = true;
         }
     }
@@ -738,7 +742,7 @@ private:
         if (!hasOdom_ || !hasJoint_) {
             return;
         }
-        if (toolMode_ && std::abs(state_.stamp - jointStamp_) > 0.03) {
+        if (profile_.controlMode == TaskControlMode::SyncedPoll && std::abs(state_.stamp - jointStamp_) > 0.03) {
             return;
         }
 
@@ -897,7 +901,7 @@ private:
             output.result = TaskResult::FATAL;
             output.targetId = taskScript_->targetId();
             output.detail = safety.reason;
-            output.gripper = missionConfig_.gripperOpen;
+            output.gripper = profile_.gripperOpen;
             output.active = false;
             command = hoverCommand_();
             command.gripper = output.gripper;
@@ -908,7 +912,7 @@ private:
             output.detail = safety.reason;
             const bool holdingObject = taskScript_->state() == TaskState::CLOSE || taskScript_->state() == TaskState::LIFT
                 || taskScript_->state() == TaskState::VERIFY || taskScript_->state() == TaskState::PLACE;
-            output.gripper = holdingObject ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
+            output.gripper = holdingObject ? profile_.gripperClosed : profile_.gripperOpen;
             output.active = false;
             command = hoverCommand_();
             command.gripper = output.gripper;
@@ -924,7 +928,7 @@ private:
             output.detail = safety.reason;
             const bool holdingObject = output.state == TaskState::CLOSE || output.state == TaskState::LIFT
                 || output.state == TaskState::VERIFY || output.state == TaskState::PLACE;
-            output.gripper = holdingObject ? missionConfig_.gripperClosed : missionConfig_.gripperOpen;
+            output.gripper = holdingObject ? profile_.gripperClosed : profile_.gripperOpen;
             output.active = false;
             command = hoverCommand_();
             command.gripper = output.gripper;
@@ -968,132 +972,6 @@ private:
         lastUamCommand_ = command;
         hasLastUamCommand_ = true;
         publishState_(output);
-    }
-    std::vector<std::unique_ptr<Skill>> makeSkills_() {
-        std::vector<std::unique_ptr<Skill>> skills;
-        if (taskType_.empty() || taskType_ == "grasp") {
-            skills.push_back(std::make_unique<GraspSkill>(missionConfig_));
-        } else if (taskType_ == "press_button") {
-            ReachSkillParams reach;
-            reach.approachDistance = toolReachOffset_;
-            reach.stableDuration = toolReachStableDuration_;
-            reach.timeout = toolReachTimeout_;
-            reach.targetLostTimeout = toolTargetLostTimeout_;
-            reach.gripper = missionConfig_.gripperOpen;
-            skills.push_back(std::make_unique<ReachSkill>(reach));
-            ContactSkillParams contact;
-            contact.startOffset = -toolReachOffset_;
-            contact.endOffset = toolContactDepth_;
-            contact.engageDuration = toolContactDuration_;
-            contact.stableDuration = toolContactStableDuration_;
-            contact.holdDuration = toolContactHoldDuration_;
-            contact.timeout = toolContactTimeout_;
-            contact.targetLostTimeout = toolTargetLostTimeout_;
-            contact.alongTolerance = toolContactAlongTolerance_;
-            contact.lateralTolerance = toolContactLateralTolerance_;
-            contact.rotationTolerance = toolContactRotationTolerance_;
-            contact.completeOnTaskSuccess = toolContactUseTaskSuccess_;
-            contact.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ContactSkill>(contact));
-            RetreatSkillParams retreat;
-            retreat.startOffset = toolContactDepth_;
-            retreat.endOffset = -toolRetreatDistance_;
-            retreat.duration = toolRetreatDuration_;
-            retreat.gripper = missionConfig_.gripperOpen;
-            skills.push_back(std::make_unique<RetreatSkill>(retreat));
-        } else if (taskType_ == "pull_lever") {
-            ReachSkillParams reach;
-            reach.approachDistance = toolReachOffset_;
-            reach.endOffsetInTarget = pullLeverStartOffset_;
-            reach.stableDuration = toolReachStableDuration_;
-            reach.timeout = toolReachTimeout_;
-            reach.targetLostTimeout = toolTargetLostTimeout_;
-            reach.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ReachSkill>(reach));
-            ContactSkillParams insert;
-            insert.useLocalOffsets = true;
-            insert.startLocalOffset = pullLeverStartOffset_ + Vec3d(0.0, 0.0, toolReachOffset_);
-            insert.endLocalOffset = pullLeverStartOffset_;
-            insert.engageDuration = toolContactDuration_;
-            insert.stableDuration = toolContactStableDuration_;
-            insert.holdDuration = toolContactHoldDuration_;
-            insert.timeout = toolContactTimeout_;
-            insert.targetLostTimeout = toolTargetLostTimeout_;
-            insert.alongTolerance = toolContactAlongTolerance_;
-            insert.lateralTolerance = toolContactLateralTolerance_;
-            insert.rotationTolerance = toolContactRotationTolerance_;
-            insert.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ContactSkill>(insert));
-            ContactSkillParams contact;
-            contact.useLocalOffsets = true;
-            contact.startLocalOffset = pullLeverStartOffset_;
-            const Vec3d pullDirection = pullLeverDirection_.norm() > 1e-6
-                ? Vec3d(pullLeverDirection_.normalized()) : Vec3d(0.0, -1.0, -0.4).normalized();
-            contact.endLocalOffset = pullLeverStartOffset_ + pullLeverDistance_ * pullDirection;
-            contact.engageDuration = pullLeverDuration_;
-            contact.stableDuration = toolContactStableDuration_;
-            contact.holdDuration = toolContactHoldDuration_;
-            contact.timeout = pullLeverTimeout_;
-            contact.targetLostTimeout = toolTargetLostTimeout_;
-            contact.completeOnTaskSuccess = toolContactUseTaskSuccess_;
-            contact.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ContactSkill>(contact));
-            RetreatSkillParams retreat;
-            retreat.useLocalOffsets = true;
-            retreat.startLocalOffset = contact.endLocalOffset;
-            retreat.endLocalOffset = contact.endLocalOffset + Vec3d(0.0, 0.0, toolRetreatDistance_);
-            retreat.duration = toolRetreatDuration_;
-            retreat.gripper = missionConfig_.gripperOpen;
-            skills.push_back(std::make_unique<RetreatSkill>(retreat));
-        } else if (taskType_ == "push_slider") {
-            ReachSkillParams reach;
-            reach.approachDistance = toolReachOffset_;
-            reach.endOffsetInTarget = pushSliderStartOffset_;
-            reach.stableDuration = toolReachStableDuration_;
-            reach.timeout = toolReachTimeout_;
-            reach.targetLostTimeout = toolTargetLostTimeout_;
-            reach.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ReachSkill>(reach));
-            ContactSkillParams insert;
-            insert.useLocalOffsets = true;
-            insert.startLocalOffset = pushSliderStartOffset_ + Vec3d(0.0, 0.0, toolReachOffset_);
-            insert.endLocalOffset = pushSliderStartOffset_;
-            insert.engageDuration = toolContactDuration_;
-            insert.stableDuration = toolContactStableDuration_;
-            insert.holdDuration = toolContactHoldDuration_;
-            insert.timeout = toolContactTimeout_;
-            insert.targetLostTimeout = toolTargetLostTimeout_;
-            insert.alongTolerance = toolContactAlongTolerance_;
-            insert.lateralTolerance = toolContactLateralTolerance_;
-            insert.rotationTolerance = toolContactRotationTolerance_;
-            insert.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ContactSkill>(insert));
-            ContactSkillParams contact;
-            contact.useLocalOffsets = true;
-            contact.startLocalOffset = pushSliderStartOffset_;
-            const Vec3d pushDirection = pushSliderDirection_.norm() > 1e-6
-                ? Vec3d(pushSliderDirection_.normalized()) : Vec3d(-1.0, 0.0, 0.0);
-            contact.endLocalOffset = pushSliderStartOffset_ + pushSliderDistance_ * pushDirection;
-            contact.engageDuration = pushSliderDuration_;
-            contact.stableDuration = toolContactStableDuration_;
-            contact.holdDuration = toolContactHoldDuration_;
-            contact.timeout = pushSliderTimeout_;
-            contact.targetLostTimeout = toolTargetLostTimeout_;
-            contact.completeOnTaskSuccess = toolContactUseTaskSuccess_;
-            contact.gripper = missionConfig_.gripperClosed;
-            skills.push_back(std::make_unique<ContactSkill>(contact));
-            RetreatSkillParams retreat;
-            retreat.useLocalOffsets = true;
-            retreat.startLocalOffset = contact.endLocalOffset;
-            retreat.endLocalOffset = contact.endLocalOffset + Vec3d(0.0, 0.0, toolRetreatDistance_);
-            retreat.duration = toolRetreatDuration_;
-            retreat.gripper = missionConfig_.gripperOpen;
-            skills.push_back(std::make_unique<RetreatSkill>(retreat));
-        } else {
-            RCLCPP_WARN(node_->get_logger(), "unknown task_type=%s, falling back to grasp", taskType_.c_str());
-            skills.push_back(std::make_unique<GraspSkill>(missionConfig_));
-        }
-        return skills;
     }
     SkillInput makeSkillInput_(double now, bool targetValid, bool objectSecured) const {
         SkillInput input;
@@ -1273,36 +1151,10 @@ private:
     UamState state_;
     TaskTarget lastTarget_;
     TaskTarget lastTargetWorld_;
-    GraspMissionConfig missionConfig_;
-    std::string taskType_{"grasp"};
-    bool toolMode_{false};
-    double toolReachOffset_{0.25};
-    double toolReachStableDuration_{0.15};
-    double toolReachTimeout_{10.0};
-    double toolContactDepth_{0.02};
-    double toolContactDuration_{0.5};
-    double toolContactStableDuration_{0.1};
-    double toolContactHoldDuration_{0.4};
-    double toolContactTimeout_{6.0};
-    double toolContactAlongTolerance_{0.006};
-    double toolContactLateralTolerance_{0.025};
-    double toolContactRotationTolerance_{0.1};
-    bool toolContactUseTaskSuccess_{false};
+    TaskParams taskParams_;
+    TaskProfile profile_;
     std::string taskStatusTopic_{"sim/task_status"};
     bool taskSuccessLatched_{false};
-    double toolRetreatDistance_{0.25};
-    double toolRetreatDuration_{1.0};
-    double toolTargetLostTimeout_{0.5};
-    Vec3d pullLeverStartOffset_{0.0, 0.10, -0.09};
-    Vec3d pullLeverDirection_{0.0, -1.0, -0.4};
-    double pullLeverDistance_{0.30};
-    double pullLeverDuration_{3.0};
-    double pullLeverTimeout_{12.0};
-    Vec3d pushSliderStartOffset_{0.057, 0.0, -0.01};
-    Vec3d pushSliderDirection_{-1.0, 0.0, 0.0};
-    double pushSliderDistance_{1.02};
-    double pushSliderDuration_{7.0};
-    double pushSliderTimeout_{15.0};
     std::vector<std::string> jointNames_;
 
     double controlRate_{100.0};
@@ -1345,7 +1197,6 @@ private:
 #endif
     UamCommand lastUamCommand_;
     bool hasLastUamCommand_{false};
-    bool preGrasp_{true};
     bool hasOdom_{false};
     bool hasJoint_{false};
     bool hasHoverYaw_{false};
