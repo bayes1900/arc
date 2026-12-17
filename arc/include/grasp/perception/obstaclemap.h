@@ -1,22 +1,12 @@
 #pragma once
 
+#include <base/iarc.h>
 #include <grasp/core/obstaclefield.h>
-
 #include <env/sdfmap.h>
-
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <pcl_conversions/pcl_conversions.h>
-
 #include <sensor_msgs/msg/point_cloud2.hpp>
-
-#include <cmath>
-#include <cstdint>
-#include <limits>
-#include <memory>
-#include <string>
-#include <unordered_set>
-#include <utility>
 
 namespace arc {
 
@@ -45,7 +35,8 @@ public:
             config_.cloudTopic, rclcpp::SensorDataQoS(),
             [this](const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
                 onCloud_(msg);
-            });
+            }
+        );
     }
     void update(const Vec3d& sensorPosition, const Eigen::Quaterniond& sensorOrientation) {
         if (!hasCloud_ || !sensorPosition.allFinite() || !sensorOrientation.coeffs().allFinite() || sensorOrientation.squaredNorm() < 1e-6) {
@@ -156,6 +147,7 @@ private:
         return hx ^ (hy + (hz << 1));
     }
 
+private:
     rclcpp::Node::SharedPtr node_;
     GraspMapConfig config_;
     SdfMap map_;

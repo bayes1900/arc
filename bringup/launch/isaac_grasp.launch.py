@@ -51,7 +51,8 @@ def cleanupStaleExperiment():
         isBridge = comm.startswith("isaac_uam_bridg") or comm.startswith("isaac_ros_targe")
         isGraspNode = comm == "grasp_node"
         isPlantOrProbe = comm.startswith("python") and (
-            "run_ua_quad_plant.py" in args or "grasp_probe.py" in args)
+            "run_ua_quad_plant.py" in args or "run_ambench_bridge.py" in args
+            or "grasp_probe.py" in args)
         isPx4Bridge = "px4_alloc_bridge" in args
         isPx4Agent = comm.startswith("MicroXRCEAgent")
         isPx4 = comm == "px4" and "etc/init.d-posix/rcS" in args
@@ -159,7 +160,6 @@ def generate_launch_description():
     px4PublishRate = LaunchConfiguration('px4_publish_rate')
     publishOdom = LaunchConfiguration('publish_odom')
     publishSensors = LaunchConfiguration('publish_sensors')
-    odomTimeout = LaunchConfiguration('odom_timeout')
     truthOdomTopic = LaunchConfiguration('truth_odom_topic')
     lidarDropStart = LaunchConfiguration('sensor_drop_lidar_start')
     lidarDropDuration = LaunchConfiguration('sensor_drop_lidar_duration')
@@ -219,6 +219,16 @@ def generate_launch_description():
             'target_bridge',
             default_value='true',
             description='Forward Isaac object detections to perception/object_pose'
+        ),
+        DeclareLaunchArgument(
+            'target_frame',
+            default_value='base_link',
+            description='Frame expected by target_pose_bridge'
+        ),
+        DeclareLaunchArgument(
+            'task_type',
+            default_value='grasp',
+            description='Task skill sequence: grasp, press_button, pull_lever, push_slider'
         ),
         DeclareLaunchArgument(
             'odom_source',
@@ -281,11 +291,6 @@ def generate_launch_description():
             'grasp_lio_status_topic',
             default_value='',
             description='LIO health topic consumed by the grasp safety monitor'
-        ),
-        DeclareLaunchArgument(
-            'odom_timeout',
-            default_value='0.1',
-            description='Odometry age limit for the safety monitor'
         ),
         DeclareLaunchArgument(
             'done_mpc_hold',
@@ -354,6 +359,7 @@ def generate_launch_description():
                     FindPackageShare('arc_bringup'), 'config', 'perception.yaml'
                 ]),
                 {'use_sim_time': ParameterValue(useSimTime, value_type=bool),
+                 'target_frame': LaunchConfiguration('target_frame'),
                  'detection_delay': ParameterValue(
                      LaunchConfiguration('detection_delay'),
                      value_type=float)},
@@ -390,10 +396,10 @@ def generate_launch_description():
             parameters=[configFile, {
                 'mpc_backend': mpcBackend,
                 'use_sim_time': ParameterValue(useSimTime, value_type=bool),
-                'odom_timeout': ParameterValue(odomTimeout, value_type=float),
                 'done_mpc_hold': ParameterValue(
                     LaunchConfiguration('done_mpc_hold'), value_type=bool),
                 'lio_status_topic': LaunchConfiguration('grasp_lio_status_topic'),
+                'task_type': LaunchConfiguration('task_type'),
             }],
         ),
     ])

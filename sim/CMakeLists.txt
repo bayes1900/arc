@@ -293,6 +293,7 @@ install(PROGRAMS
 )
 
 install(PROGRAMS
+  scripts/common/ambench_goal.py
   scripts/common/cleanup_stale_experiment.py
   scripts/common/px4_transform.py
   scripts/common/vehicle.py
@@ -339,6 +340,7 @@ install(PROGRAMS
 )
 
 install(PROGRAMS
+  scripts/common/ambench_goal.py
   scripts/common/cleanup_stale_experiment.py
   scripts/common/px4_transform.py
   scripts/common/vehicle.py

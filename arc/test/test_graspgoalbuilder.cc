@@ -122,6 +122,55 @@ TEST(GraspGoalBuilderTest, DesiredBasePoseUsesHomeGeometry) {
         arc::misc::wrapAngle(builder.toolYawInBase()), 1e-9);
 }
 
+TEST(GraspGoalBuilderTest, ToolGoalUsesTargetPoseDirectly) {
+    arc::GraspGoalBuilder builder = makeBuilder();
+    const arc::GraspTarget target = makeTarget(
+        arc::Vec3d(0.7, -0.0111, 0.743), 0.3);
+    const arc::Vec3d offset(0.01, 0.0, 0.0);
+    arc::GraspGoal goal;
+    ASSERT_TRUE(builder.buildToolGoal(target, offset, 0.0, goal));
+    EXPECT_TRUE(goal.toolPose.translation().isApprox(
+        target.pose.translation() + offset, 1e-9));
+    EXPECT_TRUE(goal.toolPose.linear().isApprox(target.pose.linear(), 1e-9));
+    const arc::Vec3d reconstructed = goal.basePose.translation()
+        + goal.basePose.linear() * builder.toolOffsetInBase();
+    EXPECT_TRUE(reconstructed.isApprox(goal.toolPose.translation(), 1e-9));
+}
+
+TEST(GraspGoalBuilderTest, ToolGoalYawIgnoresRollAboutApproachAxis) {
+    arc::GraspParams grasp = makeGrasp();
+    grasp.defaultJoint = arc::Vec4d::Zero();
+    arc::GraspGoalBuilderParams params;
+    params.graspReadyJoint = grasp.defaultJoint;
+    arc::GraspGoalBuilder builder(params, grasp);
+
+    arc::GraspTarget readyTarget;
+    readyTarget.valid = true;
+    readyTarget.pose = arc::misc::poseFromXyzRpy(
+        arc::Vec3d(1.62, 0.0, 1.0), 0.0, 0.0, 0.0);
+    readyTarget.pose.linear() = Eigen::Quaterniond(0.5, -0.5, -0.5, 0.5)
+        .normalized().toRotationMatrix();
+    arc::GraspTarget rolledTarget = readyTarget;
+    rolledTarget.pose.linear() = Eigen::Quaterniond(
+        0.7071067811865476, 0.0, -0.7071067811865476, 0.0)
+        .normalized().toRotationMatrix();
+
+    arc::GraspGoal readyGoal;
+    arc::GraspGoal rolledGoal;
+    ASSERT_TRUE(builder.buildToolGoal(
+        readyTarget, arc::Vec3d::Zero(), 0.0, readyGoal));
+    ASSERT_TRUE(builder.buildToolGoal(
+        rolledTarget, arc::Vec3d::Zero(), 0.0, rolledGoal));
+    const double readyYaw = arc::misc::rpyFromQuaternion(
+        Eigen::Quaterniond(readyGoal.basePose.linear()))[2];
+    const double rolledYaw = arc::misc::rpyFromQuaternion(
+        Eigen::Quaterniond(rolledGoal.basePose.linear()))[2];
+    EXPECT_NEAR(arc::misc::wrapAngle(readyYaw), 0.0, 1e-9);
+    EXPECT_NEAR(arc::misc::wrapAngle(rolledYaw), 0.0, 1e-9);
+    EXPECT_TRUE(readyGoal.basePose.translation().isApprox(
+        rolledGoal.basePose.translation(), 1e-9));
+}
+
 TEST(GraspGoalBuilderTest, RejectsBaseBelowMinimum) {
     arc::GraspGoalBuilderParams params;
     params.minBaseHeight = 10.0;

@@ -6,6 +6,9 @@
 #include <grasp/mpc/mpcbackend.h>
 #include <acados_solver_ocp_uam_mpc_underactuated_a41cb1ba.h>
 
+#include <deque>
+#include <vector>
+
 namespace arc {
 
 namespace uam_mpc_underactuated_generated {
@@ -66,6 +69,10 @@ struct UnderactOptions {
     Vec4d jointBias{Vec4d::Zero()};
     Vec4d jointMin{Vec4d(-0.5 * __pi__, -2.6, -2.6, -2.6)};
     Vec4d jointMax{Vec4d(0.5 * __pi__, 2.6, 2.6, 2.6)};
+    Vec3d inertia{0.07511, 0.09237, 0.12653};
+    double jointKp{100.0};
+    double jointKd{20.0};
+    double actuationLatency{0.0};
     double maxWarmStartAge{0.1};
     bool warmStartTrajectory{true};
     int maxShiftStages{uam_mpc_underactuated_generated::N / 2};
@@ -110,6 +117,7 @@ public:
         measuredDt_ = 0.0;
         lastStatus_ = 0;
         solveTimeMs_ = 0.0;
+        commandHistory_.clear();
         initializeTiming_();
         setQpWarmStart_(true);
         return true;
@@ -146,12 +154,19 @@ public:
     void setMeasuredDt(double dt) override {
         measuredDt_ = std::max(0.0, dt);
     }
-    void setAppliedCommand(const UamCommand& command) override {
-        uPrev_ = VecXd(8);
-        uPrev_[0] = command.thrust;
-        uPrev_.segment<3>(1) = command.torque;
-        uPrev_.tail<4>() = command.joint;
+    void setAppliedCommand(const UamCommand& command, double stamp = 0.0) override {
+        VecXd u(8);
+        u[0] = command.thrust;
+        u.segment<3>(1) = command.torque;
+        u.tail<4>() = command.joint;
+        uPrev_ = u;
         hasLastCommand_ = true;
+        if (options_.actuationLatency > 0.0 && std::isfinite(stamp)) {
+            commandHistory_.push_back({stamp, u});
+            while (commandHistory_.size() > 64) {
+                commandHistory_.pop_front();
+            }
+        }
     }
     bool solve(const UamState& state, const MpcReference& reference, UamCommand& command) override {
         MpcReferenceSequence sequence;
@@ -178,8 +193,16 @@ private:
         }
         const double controlDt = measuredDt_ > 0.0 ? measuredDt_ : options_.controlDt;
 
-        std::array<double, uam_mpc_underactuated_generated::NX> x0 = makeState_(state);
-
+        UamState solveState = state;
+        bool predictedActive = false;
+        if (options_.actuationLatency > 0.0) {
+            UamState predicted;
+            if (predictState_(state, predicted)) {
+                solveState = predicted;
+                predictedActive = true;
+            }
+        }
+        std::array<double, uam_mpc_underactuated_generated::NX> x0 = makeState_(solveState);
         const double solveStart = state.stamp;
         double elapsed = 0.0;
         int shiftStages = 0;
@@ -278,7 +301,7 @@ private:
         if (predicted.squaredNorm() > 1e-6) {
             predicted.normalize();
         } else {
-            predicted = state.orientation.normalized();
+            predicted = solveState.orientation.normalized();
         }
 
         VecXd uCommand(8);
@@ -330,6 +353,7 @@ public:
         solveTimeMs_ = 0.0;
         options_.armTorque.setZero();
         options_.fExtW.setZero();
+        commandHistory_.clear();
         setQpWarmStart_(true);
     }
     int lastStatus() const override {
@@ -402,6 +426,135 @@ private:
         }
         const double timeConstant = -options_.controlDt / std::log(1.0 - gain);
         return 1.0 - std::exp(-dt / timeConstant);
+    }
+    struct CommandSample {
+        double stamp{0.0};
+        VecXd u;
+    };
+    bool predictState_(const UamState& state, UamState& out) const {
+        const double latency = options_.actuationLatency;
+        if (latency <= 0.0 || commandHistory_.empty() || !(state.stamp > 0.0)) {
+            return false;
+        }
+        if (commandHistory_.front().stamp > state.stamp - latency + 1e-6) {
+            return false;
+        }
+        size_t activeIndex = 0;
+        for (size_t i = 0; i < commandHistory_.size(); ++ i) {
+            if (commandHistory_[i].stamp + latency <= state.stamp + 1e-9) {
+                activeIndex = i;
+            } else {
+                break;
+            }
+        }
+        std::vector<std::pair<double, const VecXd*>> segments;
+        segments.push_back({0.0, &commandHistory_[activeIndex].u});
+        for (size_t i = activeIndex + 1; i < commandHistory_.size(); ++ i) {
+            const double offset = commandHistory_[i].stamp + latency - state.stamp;
+            if (offset <= 0.0) {
+                continue;
+            }
+            if (offset >= latency) {
+                break;
+            }
+            segments.push_back({offset, &commandHistory_[i].u});
+        }
+        std::array<double, uam_mpc_underactuated_generated::NX> x = makeState_(state);
+        for (size_t s = 0; s < segments.size(); ++ s) {
+            const double t0 = segments[s].first;
+            const double t1 = s + 1 < segments.size() ? segments[s + 1].first : latency;
+            const double span = t1 - t0;
+            if (span <= 0.0) {
+                continue;
+            }
+            const int substeps = std::max(1, static_cast<int>(std::ceil(span / 0.002)));
+            const double h = span / static_cast<double>(substeps);
+            for (int k = 0; k < substeps; ++ k) {
+                x = rk4Step_(x, *segments[s].second, h);
+            }
+        }
+        out = state;
+        out.position = Vec3d(x[0], x[1], x[2]);
+        out.velocity = Vec3d(x[3], x[4], x[5]);
+        Eigen::Quaterniond orientation(x[6], x[7], x[8], x[9]);
+        if (orientation.squaredNorm() > 1e-9) {
+            out.orientation = orientation.normalized();
+        }
+        out.angularVelocity = Vec3d(x[10], x[11], x[12]);
+        out.jointPosition = Vec4d(x[13], x[14], x[15], x[16]);
+        out.jointVelocity = Vec4d(x[17], x[18], x[19], x[20]);
+        return true;
+    }
+    std::array<double, uam_mpc_underactuated_generated::NX> rk4Step_(
+        const std::array<double, uam_mpc_underactuated_generated::NX>& x,
+        const VecXd& u, double h) const {
+        const auto k1 = derivative_(x, u);
+        std::array<double, uam_mpc_underactuated_generated::NX> x2;
+        for (int i = 0; i < uam_mpc_underactuated_generated::NX; ++ i) {
+            x2[i] = x[i] + 0.5 * h * k1[i];
+        }
+        const auto k2 = derivative_(x2, u);
+        std::array<double, uam_mpc_underactuated_generated::NX> x3;
+        for (int i = 0; i < uam_mpc_underactuated_generated::NX; ++ i) {
+            x3[i] = x[i] + 0.5 * h * k2[i];
+        }
+        const auto k3 = derivative_(x3, u);
+        std::array<double, uam_mpc_underactuated_generated::NX> x4;
+        for (int i = 0; i < uam_mpc_underactuated_generated::NX; ++ i) {
+            x4[i] = x[i] + h * k3[i];
+        }
+        const auto k4 = derivative_(x4, u);
+        std::array<double, uam_mpc_underactuated_generated::NX> next;
+        for (int i = 0; i < uam_mpc_underactuated_generated::NX; ++ i) {
+            next[i] = x[i] + h * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 6.0;
+        }
+        const double qNorm = std::sqrt(next[6] * next[6] + next[7] * next[7]
+            + next[8] * next[8] + next[9] * next[9]);
+        if (qNorm > 1e-9) {
+            for (int i = 6; i < 10; ++ i) {
+                next[i] /= qNorm;
+            }
+        }
+        return next;
+    }
+    std::array<double, uam_mpc_underactuated_generated::NX> derivative_(
+        const std::array<double, uam_mpc_underactuated_generated::NX>& x, const VecXd& u) const {
+        std::array<double, uam_mpc_underactuated_generated::NX> dx{};
+        const double qw = x[6], qx = x[7], qy = x[8], qz = x[9];
+        Mat3d rotation;
+        rotation << 1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qw * qz), 2 * (qx * qz + qw * qy),
+            2 * (qx * qy + qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qw * qx),
+            2 * (qx * qz - qw * qy), 2 * (qy * qz + qw * qx), 1 - 2 * (qx * qx + qy * qy);
+        const double thrust = u[0];
+        const Vec3d torque(u[1], u[2], u[3]);
+        const Vec4d jointCommand = u.tail<4>();
+        const Vec3d forceWorld = rotation * Vec3d(0.0, 0.0, thrust) + options_.fExtW;
+        dx[0] = x[3]; dx[1] = x[4]; dx[2] = x[5];
+        const Vec3d acceleration = forceWorld / options_.mass + Vec3d(0.0, 0.0, -options_.gravity);
+        dx[3] = acceleration[0]; dx[4] = acceleration[1]; dx[5] = acceleration[2];
+        const double wx = x[10], wy = x[11], wz = x[12];
+        dx[6] = 0.5 * (-qx * wx - qy * wy - qz * wz);
+        dx[7] = 0.5 * (qw * wx + qy * wz - qz * wy);
+        dx[8] = 0.5 * (qw * wy - qx * wz + qz * wx);
+        dx[9] = 0.5 * (qw * wz + qx * wy - qy * wx);
+        const Vec3d inertia = options_.inertia;
+        const Vec3d inertiaTorque(
+            wy * inertia[2] * wz - wz * inertia[1] * wy,
+            wz * inertia[0] * wx - wx * inertia[2] * wz,
+            wx * inertia[1] * wy - wy * inertia[0] * wx);
+        const Vec3d gravityBody = rotation.transpose() * Vec3d(0.0, 0.0, -options_.gravity);
+        const Vec3d gravityTorque = options_.com.cross(options_.mass * gravityBody);
+        const Vec3d angularAcceleration = (torque + options_.tauExt + options_.armTorque
+            + gravityTorque - inertiaTorque).cwiseQuotient(inertia);
+        dx[10] = angularAcceleration[0];
+        dx[11] = angularAcceleration[1];
+        dx[12] = angularAcceleration[2];
+        for (int i = 0; i < 4; ++ i) {
+            dx[13 + i] = x[17 + i];
+            dx[17 + i] = options_.jointKp * (jointCommand[i] - x[13 + i] - options_.jointBias[i])
+                - options_.jointKd * x[17 + i];
+        }
+        return dx;
     }
     std::array<double, uam_mpc_underactuated_generated::NX> makeState_(const UamState& state) const {
         std::array<double, uam_mpc_underactuated_generated::NX> x;
@@ -492,6 +645,7 @@ private:
     Vec3d torqueBias_{Vec3d::Zero()};
     uam_mpc_underactuated_generated::SolverCapsule* capsule_{nullptr};
     VecXd uPrev_{VecXd::Zero(8)};
+    std::deque<CommandSample> commandHistory_;
     StateTrajectory xTrajectory_{};
     ControlTrajectory uTrajectory_{};
     std::array<double, uam_mpc_underactuated_generated::N> timeSteps_{};

@@ -2,7 +2,6 @@
 
 #include <base/iarc.h>
 #include <grasp/core/graspdata.h>
-#include <base/misc.h>
 
 namespace arc {
 

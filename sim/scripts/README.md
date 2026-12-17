@@ -103,6 +103,82 @@ It creates the AM-Bench environment, overrides `_apply_action` with the UDP
 command, and sends the base/arm state back to `isaac_uam_bridge.py`. The task
 name can be replaced by any `*-Am-UAQuad-*-Direct-v0` task.
 
+By default the adapter publishes the privileged task goal in `objectPose`
+(`--goal-frame world|base_link`, optional `--goal-offset x y z`) and keeps the
+cameras disabled. With `--target-source vision` it enables the robot profile
+base camera (`rgb` + `depth`), fits the wall plane and task geometry from the
+depth image (`common/ambench_vision.py`), freezes the initial world-frame target
+and then stops rendering that camera. The fitted target enters the same
+`objectPose` → `Detection3DArray` → `TargetPose` path. AM-Bench randomization
+events are not enabled yet. Isaac Lab 34 compatibility is handled in
+the adapter (single-env prim paths, control pipeline stub, wxyz→xyzw config
+quaternions). The plant needs the AM-Bench package on `PYTHONPATH`:
+
+```bash
+source /sandbox/ame/tools/anaconda3/etc/profile.d/conda.sh
+conda activate drone
+export PYTHONPATH=$PWD/sim/scripts:$PWD/../playground/ambench/source/ambench:$PYTHONPATH
+python sim/scripts/plant/run_ambench_bridge.py \
+  --task PressButton-Am-UAQuad-Abs-PID-Direct-v0 \
+  --device cuda:0 --visualizer none --goal-frame world
+```
+
+Launch the ROS side with world-frame targets and the task skill:
+
+```bash
+ros2 launch arc_bringup isaac_grasp.launch.py \
+  config:=$(ros2 pkg prefix arc_bringup)/share/arc_bringup/config/grasp_ambench.yaml \
+  task_type:=press_button target_frame:=world command_source:=wrench
+```
+
+Or run the regression entry point (AM-Bench mode forces `command_source:=wrench`
+and passes `task_type`/`target_frame:=world` to the launch):
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+/usr/bin/python3 sim/scripts/tools/run_regression.py \
+  --plant ambench --task press_button \
+  --trials 1 --run-seconds 10 --startup-timeout 90
+```
+
+`--task` is one of `press_button`, `pull_lever`, `push_slider`. `grasp_node`
+selects the matching tool skill chain (`ReachSkill -> ContactSkill ->
+RetreatSkill`) in `GoalMode::Tool`, using the same MPC solver as grasping. The
+per-task approach/contact offsets and timing are configured in
+`bringup/config/grasp_ambench.yaml` (the default config for `--plant ambench`),
+including `tool_*`, `pull_lever_*`, and `push_slider_*`.
+
+Pass `--target-source vision` to replace the privileged goal with depth-based
+geometric fitting:
+
+```bash
+/usr/bin/python3 sim/scripts/tools/run_regression.py \
+  --plant ambench --task press_button --target-source vision \
+  --trials 1 --run-seconds 45 --startup-timeout 150
+
+AM_BENCH_TARGET_SOURCE=vision \
+sim/scripts/tools/run_ambench_regression.sh 1 45 /tmp/opencode/ambench_vision_reg
+```
+
+Vision fitting uses the wall plane normal for the tool orientation and
+task-specific geometric priors: PressButton front-cap centroid shifted by half
+the cap depth, PullLever cylinder circle fit excluding the central attachment,
+PushSlider knob front face shifted by half the knob depth. The detected target,
+wall normal, fit type, and pixel counts are logged once as
+`AM_BENCH_VISION_TARGET`.
+
+The AM-Bench adapter streams task criteria over UDP 46003; `isaac_uam_bridge.py`
+republishes them as `sim/task_status` (`arcmsgs/TaskStatus`: task, success, done,
+criteria_names/criteria_values, progress). `grasp_node` latches a matching task
+success until the mission ends, so the contact skill can complete on task
+success (`tool_contact_use_task_success: true`) and then retreat. The regression
+recorder stores `task_success` and per-criterion values in each trial and in
+`summary.json` (`task_success`, `task_success_rate`, `task_criteria`),
+preferring `task_success` over the legacy object-rise check for success. The
+adapter suppresses AM-Bench automatic episode resets so the ARC skill can finish
+its retreat after the task criterion is met.
+
 ## Standalone UA-Quad plant
 
 `run_ua_quad_plant.py` loads `quad_scorpion.usd` directly and needs no

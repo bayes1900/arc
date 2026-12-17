@@ -15,15 +15,17 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState, PointCloud2, PointField
 import tf2_ros
 
-from arcmsgs.msg import ActuatorWrench, AttitudeCommand, UamCommand
+from arcmsgs.msg import ActuatorWrench, AttitudeCommand, TaskStatus, UamCommand
 from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from udp.uam_udp_protocol import (
+    TASK_STATUS_PORT,
     UdpCommandSender,
     UdpSensorReceiver,
     UdpStateReceiver,
+    UdpTaskStatusReceiver,
 )
 
 
@@ -33,6 +35,8 @@ class IsaacUamBridge(Node):
         self.statePort = int(self.declare_parameter("state_port", 46000).value)
         self.commandPort = int(self.declare_parameter("command_port", 46001).value)
         self.sensorPort = int(self.declare_parameter("sensor_port", 46002).value)
+        self.taskStatusPort = int(self.declare_parameter(
+            "task_status_port", TASK_STATUS_PORT).value)
         self.publishSensors = bool(self.declare_parameter(
             "publish_sensors", True).value)
         self.publishOdom = bool(self.declare_parameter(
@@ -42,6 +46,8 @@ class IsaacUamBridge(Node):
         self.isaacHost = str(self.declare_parameter("isaac_host", "127.0.0.1").value)
         self.odomFrame = str(self.declare_parameter("odom_frame", "world").value)
         self.baseFrame = str(self.declare_parameter("base_frame", "base_link").value)
+        self.objectFrame = str(self.declare_parameter(
+            "object_frame", self.baseFrame).value)
         self.jointNames = list(self.declare_parameter(
             "joint_names",
             [
@@ -75,13 +81,14 @@ class IsaacUamBridge(Node):
         self.stateReceiver = UdpStateReceiver(port=self.statePort)
         self.commandSender = UdpCommandSender(host=self.isaacHost, port=self.commandPort)
         self.sensorReceiver = UdpSensorReceiver(port=self.sensorPort)
+        self.taskStatusReceiver = UdpTaskStatusReceiver(port=self.taskStatusPort)
 
-        self.odomPub = self.create_publisher(Odometry, "odom_world", 20)
+        self.odomPub = self.create_publisher(Odometry, "odom_world", 5)
         self.truthOdomPub = None
         if self.truthOdomTopic:
             self.truthOdomPub = self.create_publisher(
                 Odometry, self.truthOdomTopic, 100)
-        self.jointPub = self.create_publisher(JointState, "joint_states", 50)
+        self.jointPub = self.create_publisher(JointState, "joint_states", 5)
         self.actuatorWrenchPub = self.create_publisher(
             ActuatorWrench, "actuator/wrench", 20)
         self.wrenchTruthPub = self.create_publisher(
@@ -91,6 +98,8 @@ class IsaacUamBridge(Node):
         self.imuPub = self.create_publisher(Imu, "sensor/imu_1", 200)
         self.detectionPub = self.create_publisher(
             Detection3DArray, "/tracking/output", 10)
+        self.taskStatusPub = self.create_publisher(
+            TaskStatus, "sim/task_status", 10)
         if self.commandSource == "attitude":
             self.commandSub = self.create_subscription(
                 AttitudeCommand, "control/attitude_cmd", self.onAttitudeCommand, 10)
@@ -194,14 +203,15 @@ class IsaacUamBridge(Node):
         return relativePosition.tolist(), relativeQuat
 
     def publishObjectDetection(self, objectState, stamp, truthState=None):
+        frameId = str(objectState.get("frame", self.objectFrame))
         position = objectState["position"]
         orientation = objectState["orientation"]
-        if truthState is not None:
+        if frameId == self.baseFrame and truthState is not None:
             position, orientation = self.bodyRelativeObjectPose(
                 objectState, truthState)
         detection = Detection3DArray()
         detection.header.stamp = stamp
-        detection.header.frame_id = self.baseFrame
+        detection.header.frame_id = frameId
         item = Detection3D()
         item.header = detection.header
         item.bbox.center.position.x = float(position[0])
@@ -231,6 +241,28 @@ class IsaacUamBridge(Node):
         imu = sensors.get("imu")
         if imu is not None:
             self.publishImu(imu)
+
+    def pollTaskStatus(self):
+        status = self.taskStatusReceiver.receive()
+        if status is None:
+            return
+        message = TaskStatus()
+        stampValue = float(status.get("stamp", 0.0))
+        if self.publishSimStamp and stampValue >= 0.0:
+            message.header.stamp = self.sensorStamp(stampValue)
+        else:
+            message.header.stamp = self.get_clock().now().to_msg()
+        message.header.frame_id = self.odomFrame
+        message.task = str(status.get("task", ""))
+        message.success = bool(status.get("success", False))
+        message.done = bool(status.get("done", False))
+        message.criteria_names = [
+            str(name) for name in status.get("criteria_names", [])]
+        message.criteria_values = [
+            bool(value) for value in status.get("criteria_values", [])]
+        message.progress = float(status.get("progress", 0.0))
+        message.detail = str(status.get("detail", ""))
+        self.taskStatusPub.publish(message)
 
     def sensorStamp(self, value):
         stamp = Time()
@@ -298,6 +330,7 @@ class IsaacUamBridge(Node):
 
     def onTimer(self):
         self.pollSensors()
+        self.pollTaskStatus()
         state = self.stateReceiver.receive()
         if state is None:
             return
@@ -401,6 +434,7 @@ class IsaacUamBridge(Node):
         self.sensorReceiver.close()
         self.stateReceiver.close()
         self.commandSender.close()
+        self.taskStatusReceiver.close()
         super().destroy_node()
 
 

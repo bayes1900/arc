@@ -51,6 +51,7 @@ public:
         : config_(config)
     {}
 
+public:
     void start(int targetId, double now) {
         targetId_ = targetId;
         attempts_ = 0;
@@ -68,7 +69,8 @@ public:
         if (attempts_ >= config_.maxRetries) {
             abort(now, GraspResult::RETRYABLE, "retry limit reached");
             return;
-        } ++ attempts_;
+        }
+        ++ attempts_;
         result_ = GraspResult::RETRYABLE;
         detail_ = "retry";
         transition_(GraspState::SEARCH, now);
@@ -85,7 +87,6 @@ public:
         if (input.mpcFault) {
             abort(input.now, GraspResult::FATAL, "mpc fault");
         }
-
         const double elapsed = input.now - stateStart_;
 
         switch (state_) {
@@ -217,6 +218,9 @@ public:
     int targetId() const {
         return targetId_;
     }
+    std::string detail() const {
+        return detail_;
+    }
 
 private:
     static bool activeState_(GraspState state) {
@@ -231,6 +235,7 @@ private:
         alignedSince_ = -1.0;
     }
 
+private:
     GraspMissionConfig config_;
     GraspState state_{GraspState::IDLE};
     GraspResult result_{GraspResult::NONE};

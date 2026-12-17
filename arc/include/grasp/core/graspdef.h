@@ -37,6 +37,11 @@ enum class TargetFrame : uint8_t {
     BASE = 1,
 };
 
+enum class GoalMode : uint8_t {
+    Grasp = 0,
+    Tool = 1,
+};
+
 struct GraspParams {
     Vec4d defaultJoint{Vec4d::Zero()};
     Vec4d jointMin{Vec4d(-0.5 * __pi__, -2.6, -2.6, -2.6)};

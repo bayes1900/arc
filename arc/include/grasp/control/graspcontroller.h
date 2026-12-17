@@ -53,6 +53,12 @@ struct GraspControllerConfig {
     double approachRotationTolerance{0.2};
     double alignVerticalTolerance{0.02};
     double approachVerticalTolerance{1.0};
+    double toolPositionTolerance{0.02};
+    double toolRotationTolerance{0.1};
+    double toolGoalSnapDistance{0.0};
+    double toolIntegralGain{0.0};
+    double toolIntegralLimit{0.0};
+    Vec3d toolIntegralAxisInTarget{0.0, 0.0, -1.0};
     double jointSpeedScale{1.0};
     double latchTargetFollowRate{0.1};
     bool lockTargetYaw{false};
@@ -126,6 +132,7 @@ public:
         preSolveMs_ = 0.0;
         updateMs_ = 0.0;
         lastSequence_ = MpcReferenceSequence{};
+        toolIntegral_.setZero();
         hasLastSequence_ = false;
         disturbance_ = WrenchEstimate();
         lastJointCommand_.setZero();
@@ -217,8 +224,11 @@ public:
         payloadAttached_ = false;
     }
     bool update(const UamState& state, double now, double dt, double gripperCommand, bool preGrasp,
-        const Vec3d& eeOffset, GraspState phase, UamCommand& command) {
+        const Vec3d& eeOffset, GraspState phase, UamCommand& command, GoalMode goalMode = GoalMode::Grasp) {
         lastUpdateNow_ = now;
+        if (goalMode != GoalMode::Tool || phase != GraspState::ALIGN) {
+            toolIntegral_.setZero();
+        }
         if (!stateValid_(state)) {
             command = hoverCommand(state, dt);
             command.gripper = gripperCommand;
@@ -253,9 +263,10 @@ public:
 
         GraspTarget target;
         bool tracked = false;
-        const bool latchTarget = phase == GraspState::CLOSE || phase == GraspState::LIFT
-            || phase == GraspState::VERIFY || phase == GraspState::PLACE
-            || phase == GraspState::RETREAT;
+        const bool latchTarget = goalMode == GoalMode::Grasp
+            && (phase == GraspState::CLOSE || phase == GraspState::LIFT
+                || phase == GraspState::VERIFY || phase == GraspState::PLACE
+                || phase == GraspState::RETREAT);
 
         if (latchTarget && hasCommittedTarget_) {
             if (phase == GraspState::CLOSE && dt > 0.0) {
@@ -310,7 +321,10 @@ public:
         const Vec3d worldAngularVelocity = state.orientation * state.angularVelocity;
 
         GraspGoal goal;
-        if (!goalBuilder_.buildGoal(activeTarget, preGrasp, eeOffset, baseYawNow, goal)) {
+        const bool goalOk = goalMode == GoalMode::Tool
+            ? goalBuilder_.buildToolGoal(activeTarget, eeOffset, baseYawNow, goal)
+            : goalBuilder_.buildGoal(activeTarget, preGrasp, eeOffset, baseYawNow, goal);
+        if (!goalOk) {
             command = hoverCommand(state, dt);
             command.gripper = gripperCommand;
             return false;
@@ -329,6 +343,33 @@ public:
         input.nodeTimes = mpc_->nodeTimes();
         const TaskTrajectory trajectory = taskBuilder_.build(input);
         MpcReferenceSequence sequence = referenceAdapter_.buildSequence(trajectory, config_.grasp.defaultJoint);
+        const double toolGoalDistance = (toolNow.position - goal.toolPose.translation()).norm();
+        const bool toolSnapped = goalMode == GoalMode::Tool && config_.toolGoalSnapDistance > 0.0
+            && toolGoalDistance <= config_.toolGoalSnapDistance;
+        if (toolSnapped) {
+            if (config_.toolIntegralGain > 0.0 && config_.toolIntegralLimit > 0.0
+                && phase == GraspState::ALIGN) {
+                const Vec3d localAxis = config_.toolIntegralAxisInTarget.norm() > 1e-6
+                    ? Vec3d(config_.toolIntegralAxisInTarget.normalized())
+                    : Vec3d(0.0, 0.0, -1.0);
+                const Vec3d axis = (goal.toolPose.linear() * localAxis).normalized();
+                const Vec3d error = goal.toolPose.translation() - toolNow.position;
+                toolIntegral_ += config_.toolIntegralGain * dt * error.dot(axis) * axis;
+                const double integralAlong = toolIntegral_.dot(axis);
+                const double clamped = std::clamp(integralAlong, -config_.toolIntegralLimit, config_.toolIntegralLimit);
+                toolIntegral_ += (clamped - integralAlong) * axis;
+            }
+            MpcReference goalReference;
+            const Mat3d goalRotation = goal.toolPose.linear();
+            goalReference.eePosition = goal.toolPose.translation() - goalRotation * config_.grasp.toolOffset + toolIntegral_;
+            goalReference.eeOrientation = Eigen::Quaterniond(goalRotation).normalized();
+            goalReference.joint = config_.grasp.defaultJoint;
+            goalReference.basePosition = goal.basePose.translation() + toolIntegral_;
+            goalReference.baseYaw = misc::rpyFromQuaternion(Eigen::Quaterniond(goal.basePose.linear()))[2];
+            sequence.fill(goalReference);
+        } else if (goalMode == GoalMode::Tool) {
+            toolIntegral_.setZero();
+        }
         esdfSampler_.setExclusion(activeTarget.pose.translation(), config_.avoidanceExclusionRadius);
         applyAvoidance_(sequence, state, ee);
 
@@ -409,9 +450,13 @@ public:
         }
         return solved;
     }
-    bool converged(const UamState& state, const GraspTarget& target, bool preGrasp = false) const {
-        const EeState ee = kinematics_.forwardKinematics(state, false);
+    bool converged(const UamState& state, const GraspTarget& target, bool preGrasp = false,
+        GoalMode goalMode = GoalMode::Grasp, const Vec3d& eeOffset = Vec3d::Zero()) const {
         const GraspTarget worldTarget = targetFrame_ == TargetFrame::BASE ? baseToWorldTarget_(target, state, lastUpdateNow_) : target;
+        if (goalMode == GoalMode::Tool) {
+            return toolConverged_(state, worldTarget, eeOffset);
+        }
+        const EeState ee = kinematics_.forwardKinematics(state, false);
         const GraspTarget& activeTarget = (!preGrasp && hasCommittedTarget_) ? committedTarget_ : worldTarget;
         const double baseYawNow = misc::rpyFromQuaternion(state.orientation)[2];
         const Eigen::Isometry3d desiredTool = goalBuilder_.desiredToolPose(activeTarget, preGrasp, Vec3d::Zero(), baseYawNow);
@@ -537,6 +582,9 @@ public:
     const UamKinematics& kinematics() const {
         return kinematics_;
     }
+    bool recoveryActive() const {
+        return recoveryActive_;
+    }
     const GraspGoalBuilder& goalBuilder() const {
         return goalBuilder_;
     }
@@ -557,6 +605,28 @@ public:
     }
 
 private:
+    bool toolConverged_(const UamState& state, const GraspTarget& target, const Vec3d& eeOffset) const {
+        const EeState tool = kinematics_.forwardKinematics(state, true);
+        const Vec3d desiredPosition = target.pose.translation() + eeOffset;
+        const Mat3d desiredRotation = target.pose.linear();
+        const double positionError = (tool.position - desiredPosition).norm();
+        const double rotationErrorValue = misc::rotationError(desiredRotation, tool.orientation.toRotationMatrix()).norm();
+        const bool currentReached = positionError <= config_.toolPositionTolerance
+            && rotationErrorValue <= config_.toolRotationTolerance;
+        bool predictedReached = false;
+        if (hasLastSequence_) {
+            const int stage = std::min(5, kMpcHorizon);
+            const MpcReference& future = lastSequence_[stage];
+            const Vec3d futureTool = future.eePosition + future.eeOrientation * config_.grasp.toolOffset;
+            const double futurePosition = (futureTool - desiredPosition).norm();
+            const double futureRotation = misc::rotationError(desiredRotation, future.eeOrientation.toRotationMatrix()).norm();
+            predictedReached = futurePosition <= config_.toolPositionTolerance
+                && futureRotation <= config_.toolRotationTolerance;
+        }
+        const bool currentNearby = positionError <= 3.0 * config_.toolPositionTolerance
+            && rotationErrorValue <= 3.0 * config_.toolRotationTolerance;
+        return currentReached || (predictedReached && currentNearby);
+    }
     static GraspGoalBuilderParams goalBuilderParams_(const GraspControllerConfig& config) {
         GraspGoalBuilderParams params;
         params.graspOffset = config.graspOffset;
@@ -721,7 +791,7 @@ private:
         lastJointCommand_ = command.joint;
         hasLastJointCommand_ = true;
         if (mpc_ != nullptr) {
-            mpc_->setAppliedCommand(command);
+            mpc_->setAppliedCommand(command, state.stamp);
         }
     }
 
@@ -760,6 +830,7 @@ private:
     Vec4d jointRamp_{Vec4d::Zero()};
     bool hasJointRamp_{false};
     mutable MpcReferenceSequence lastSequence_{};
+    Vec3d toolIntegral_{Vec3d::Zero()};
     mutable bool hasLastSequence_{false};
     Vec4d lastJointCommand_{Vec4d::Zero()};
     bool hasLastJointCommand_{false};

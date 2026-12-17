@@ -36,7 +36,7 @@ public:
     virtual void setArmReactionTorque(const Vec3d& torque) {
         (void)torque;
     }
-    virtual void setAppliedCommand(const UamCommand& command) = 0;
+    virtual void setAppliedCommand(const UamCommand& command, double stamp = 0.0) = 0;
 
     virtual bool warmUp(const UamState& state, const MpcReference& reference, UamCommand& command) {
         (void)state;

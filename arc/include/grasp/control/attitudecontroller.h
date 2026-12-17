@@ -24,6 +24,7 @@ public:
         : params_(params)
     {}
 
+public:
     const AttitudeControllerParams& params() const {
         return params_;
     }
@@ -32,7 +33,6 @@ public:
         if (!forceWorld.allFinite() || forceWorld.norm() < params_.minForceNorm) {
             return setpoint;
         }
-
         Vec3d b3 = forceWorld.normalized();
         const double tilt = std::acos(misc::clampValue(b3.z(), -1.0, 1.0));
         if (tilt > params_.maxTilt) {
@@ -44,7 +44,6 @@ public:
             }
             b3 = horizontal * std::sin(params_.maxTilt) + Vec3d(0.0, 0.0, std::cos(params_.maxTilt));
         }
-
         Vec3d b1(std::cos(yaw), std::sin(yaw), 0.0);
         Vec3d b2 = b3.cross(b1);
         if (b2.norm() < 1e-6) {
@@ -58,7 +57,6 @@ public:
         rotation.col(0) = b1;
         rotation.col(1) = b2;
         rotation.col(2) = b3;
-
         setpoint.orientation = Eigen::Quaterniond(rotation);
         setpoint.orientation.normalize();
         setpoint.thrust = misc::clampValue(forceWorld.dot(b3), params_.minThrust, params_.maxThrust);

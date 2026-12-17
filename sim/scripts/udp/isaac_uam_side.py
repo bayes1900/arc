@@ -6,9 +6,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from uam_udp_protocol import (
     SENSOR_PORT,
+    TASK_STATUS_PORT,
     UdpCommandReceiver,
     UdpSensorSender,
     UdpStateSender,
+    UdpTaskStatusSender,
 )
 
 
@@ -45,10 +47,11 @@ class IsaacUamSide:
     """
 
     def __init__(self, rosHost="127.0.0.1", statePort=46000, commandPort=46001,
-                 sensorPort=SENSOR_PORT):
+                 sensorPort=SENSOR_PORT, taskStatusPort=TASK_STATUS_PORT):
         self.commandReceiver = UdpCommandReceiver(host="0.0.0.0", port=commandPort)
         self.stateSender = UdpStateSender(host=rosHost, port=statePort)
         self.sensorSender = UdpSensorSender(host=rosHost, port=sensorPort)
+        self.taskStatusSender = UdpTaskStatusSender(host=rosHost, port=taskStatusPort)
 
     def sendState(
         self,
@@ -89,10 +92,33 @@ class IsaacUamSide:
     def sendImu(self, stamp, accel, gyro, seq=0):
         self.sensorSender.sendImu(stamp, accel, gyro, seq)
 
+    def sendTaskStatus(
+        self,
+        task,
+        success,
+        done,
+        criteria=None,
+        progress=0.0,
+        detail="",
+        stamp=0.0,
+        seq=0,
+    ):
+        self.taskStatusSender.send(
+            task,
+            success,
+            done,
+            criteria,
+            progress,
+            detail,
+            stamp,
+            seq,
+        )
+
     def close(self):
         self.commandReceiver.close()
         self.stateSender.close()
         self.sensorSender.close()
+        self.taskStatusSender.close()
 
 
 if __name__ == "__main__":

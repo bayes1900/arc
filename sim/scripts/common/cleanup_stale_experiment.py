@@ -28,7 +28,8 @@ def matchesMode(comm, args, mode):
     isLaunch = comm == "ros2" and "isaac_grasp.launch.py" in args
     isBridge = comm.startswith("isaac_uam_bridg") or comm.startswith("isaac_ros_targe")
     isGraspNode = comm == "grasp_node"
-    isPlant = comm.startswith("python") and "run_ua_quad_plant.py" in args
+    isPlant = comm.startswith("python") and (
+        "run_ua_quad_plant.py" in args or "run_ambench_bridge.py" in args)
     isProbe = comm.startswith("python") and "grasp_probe.py" in args
     isPx4Bridge = "px4_alloc_bridge" in args
     isPx4Agent = comm.startswith("MicroXRCEAgent")

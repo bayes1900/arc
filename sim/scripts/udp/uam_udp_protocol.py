@@ -6,6 +6,7 @@ import struct
 STATE_PORT = 46000
 COMMAND_PORT = 46001
 SENSOR_PORT = 46002
+TASK_STATUS_PORT = 46003
 
 SENSOR_MAGIC = b"ARC1"
 SENSOR_TYPE_LIDAR = 1
@@ -44,10 +45,13 @@ def encodeState(
         "gripper": float(gripper),
     }
     if objectPose is not None:
-        state["object"] = {
+        objectState = {
             "position": [float(v) for v in objectPose["position"]],
             "orientation": [float(v) for v in objectPose["orientation"]],
         }
+        if "frame" in objectPose:
+            objectState["frame"] = str(objectPose["frame"])
+        state["object"] = objectState
     if actuatorWrench is not None:
         state["actuator_wrench"] = {
             "force_world": [float(v) for v in actuatorWrench["force_world"]],
@@ -86,6 +90,44 @@ def encodeAttitudeCommand(orientation, torque, thrust, joint, gripper, mode, seq
         "gripper": float(gripper),
         "mode": int(mode),
     }).encode("utf-8")
+
+
+def encodeTaskStatus(
+    task,
+    success,
+    done,
+    criteria=None,
+    progress=0.0,
+    detail="",
+    stamp=0.0,
+    seq=0,
+):
+    names = []
+    values = []
+    if criteria is not None:
+        items = criteria.items() if isinstance(criteria, dict) else criteria
+        for name, value in items:
+            names.append(str(name))
+            values.append(bool(value))
+    return json.dumps({
+        "type": "task_status",
+        "seq": int(seq),
+        "stamp": float(stamp),
+        "task": str(task),
+        "success": bool(success),
+        "done": bool(done),
+        "criteria_names": names,
+        "criteria_values": values,
+        "progress": float(progress),
+        "detail": str(detail),
+    }).encode("utf-8")
+
+
+def decodeTaskStatus(payload):
+    data = json.loads(payload.decode("utf-8"))
+    if data.get("type") != "task_status":
+        return None
+    return data
 
 
 def decodeState(payload):
@@ -209,6 +251,65 @@ class UdpCommandReceiver:
             command = decodeCommand(payload)
             if command is not None:
                 latest = command
+        return latest
+
+    def close(self):
+        self.socket.close()
+
+
+class UdpTaskStatusSender:
+    def __init__(self, host="127.0.0.1", port=TASK_STATUS_PORT):
+        self.address = (host, port)
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def send(
+        self,
+        task,
+        success,
+        done,
+        criteria=None,
+        progress=0.0,
+        detail="",
+        stamp=0.0,
+        seq=0,
+    ):
+        self.socket.sendto(
+            encodeTaskStatus(
+                task,
+                success,
+                done,
+                criteria,
+                progress,
+                detail,
+                stamp,
+                seq,
+            ),
+            self.address,
+        )
+
+    def close(self):
+        self.socket.close()
+
+
+class UdpTaskStatusReceiver:
+    def __init__(self, host="0.0.0.0", port=TASK_STATUS_PORT):
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind((host, port))
+        self.socket.setblocking(False)
+
+    def receive(self):
+        latest = None
+        while True:
+            try:
+                payload, _ = self.socket.recvfrom(8192)
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            status = decodeTaskStatus(payload)
+            if status is not None:
+                latest = status
         return latest
 
     def close(self):

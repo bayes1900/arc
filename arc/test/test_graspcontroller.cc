@@ -80,6 +80,27 @@ TEST(GraspControllerTest, HoverWhenTargetIsAtEe) {
     EXPECT_NEAR(command.force.z(), 4.3 * 9.81, 3.0);
 }
 
+TEST(GraspControllerTest, ToolConvergedUsesTargetPoseAndOffset) {
+    arc::GraspControllerConfig config;
+    arc::GraspController controller(config);
+    arc::UamState state = makeState();
+    const arc::EeState tool = controller.kinematics().forwardKinematics(state, true);
+    arc::GraspTarget target;
+    target.valid = true;
+    target.pose = Eigen::Isometry3d::Identity();
+    target.pose.linear() = tool.orientation.toRotationMatrix();
+    target.pose.translation() = tool.position;
+
+    EXPECT_TRUE(controller.converged(
+        state, target, false, arc::GoalMode::Tool, arc::Vec3d::Zero()));
+    const arc::Vec3d offset(0.05, 0.0, 0.0);
+    EXPECT_FALSE(controller.converged(
+        state, target, false, arc::GoalMode::Tool, offset));
+    target.pose.translation() = tool.position - offset;
+    EXPECT_TRUE(controller.converged(
+        state, target, false, arc::GoalMode::Tool, offset));
+}
+
 TEST(GraspControllerTest, HoverWithoutTarget) {
     arc::GraspControllerConfig config;
     arc::GraspController controller(config);

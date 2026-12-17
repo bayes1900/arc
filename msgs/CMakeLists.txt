@@ -31,6 +31,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/LioStatus.msg"
   "msg/ActuatorWrench.msg"
   "msg/WrenchEstimate.msg"
+  "msg/TaskStatus.msg"
   "srv/SolveTsp.srv"
   DEPENDENCIES std_msgs geometry_msgs
 )

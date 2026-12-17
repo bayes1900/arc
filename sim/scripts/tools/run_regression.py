@@ -36,11 +36,13 @@ SCRIPT_PATH = Path(__file__).resolve()
 REPO_ROOT = SCRIPT_PATH.parents[3]
 sys.path.insert(0, str(REPO_ROOT / "sim" / "scripts"))
 
+from common.ambench_goal import AmbenchGoal
 from common.cleanup_stale_experiment import cleanupStaleExperiment
 
 import rclpy
 from arcmsgs.msg import (
-    ActuatorWrench, GraspCommand, GraspState, UamCommand, WrenchEstimate)
+    ActuatorWrench, GraspCommand, GraspState, TaskStatus, UamCommand,
+    WrenchEstimate)
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -105,6 +107,17 @@ class TrialRecorder(Node):
         self.truthPoses = []
         self.wrenchSamples = deque(maxlen=8000)
         self.wrenchTruth = deque(maxlen=8000)
+        self.taskStatusReceived = False
+        self.taskName = ""
+        self.taskEverSuccess = False
+        self.taskEverDone = False
+        self.taskLastSuccess = False
+        self.taskLastDone = False
+        self.taskProgress = 0.0
+        self.taskProgressMax = 0.0
+        self.taskCriteria = {}
+        self.taskCriteriaReached = {}
+        self.taskDetail = ""
 
         self.create_subscription(Odometry, "/odom_world", self.onOdom, 20)
         self.create_subscription(
@@ -118,6 +131,8 @@ class TrialRecorder(Node):
             WrenchEstimate, "/grasp/wrench", self.onWrenchEstimate, 50)
         self.create_subscription(
             ActuatorWrench, "/sim/wrench_truth", self.onWrenchTruth, 50)
+        self.create_subscription(
+            TaskStatus, "/sim/task_status", self.onTaskStatus, 10)
         self.commandPublisher = self.create_publisher(
             GraspCommand, "/grasp/command", 10)
         self.create_timer(0.05, self.tick)
@@ -212,11 +227,22 @@ class TrialRecorder(Node):
             position[axis] + 2.0 * (w * cross[axis] + second[axis])
             for axis in range(3))
 
+    def recordObjectZ(self, worldZ):
+        self.objectSamples.append(float(worldZ))
+        if self.started:
+            self.peakZ = max(self.peakZ, float(worldZ))
+            self.finalZ = float(worldZ)
+
     def onDetection(self, message):
-        if not message.detections or not self.truthStamps:
+        if not message.detections:
             return
         position = message.detections[0].bbox.center.position
         if not all(map(math.isfinite, (position.x, position.y, position.z))):
+            return
+        if message.header.frame_id == "world":
+            self.recordObjectZ(position.z)
+            return
+        if not self.truthStamps:
             return
         stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
         index = bisect.bisect_left(self.truthStamps, stamp)
@@ -229,11 +255,7 @@ class TrialRecorder(Node):
         truth = self.truthPoses[best]
         rotated = self.rotateByQuaternion(
             (position.x, position.y, position.z), truth[3:7])
-        worldZ = truth[2] + rotated[2]
-        self.objectSamples.append(float(worldZ))
-        if self.started:
-            self.peakZ = max(self.peakZ, float(worldZ))
-            self.finalZ = float(worldZ)
+        self.recordObjectZ(truth[2] + rotated[2])
 
     def onState(self, message):
         now = time.monotonic()
@@ -268,6 +290,29 @@ class TrialRecorder(Node):
                 if stamp is not None:
                     self.finalStamp = stamp
         self.lastState = state
+
+    def onTaskStatus(self, message):
+        self.taskStatusReceived = True
+        self.taskName = str(message.task)
+        success = bool(message.success)
+        done = bool(message.done)
+        self.taskEverSuccess = self.taskEverSuccess or success
+        self.taskEverDone = self.taskEverDone or done
+        self.taskLastSuccess = success
+        self.taskLastDone = done
+        progress = float(message.progress)
+        self.taskProgress = progress
+        self.taskProgressMax = max(self.taskProgressMax, progress)
+        criteria = {}
+        for index, name in enumerate(message.criteria_names):
+            value = (
+                bool(message.criteria_values[index])
+                if index < len(message.criteria_values) else False)
+            criteria[str(name)] = value
+            self.taskCriteriaReached[str(name)] = (
+                self.taskCriteriaReached.get(str(name), False) or value)
+        self.taskCriteria = criteria
+        self.taskDetail = str(message.detail)
 
     def tick(self):
         if self.started or self.finished:
@@ -314,6 +359,8 @@ class TrialRecorder(Node):
         return self.peakZ - self.baselineZ
 
     def isSuccess(self):
+        if self.taskStatusReceived:
+            return bool(self.taskEverSuccess)
         if self.finalState != GraspState.STATE_DONE:
             return False
         return self.objectRise() >= self.minObjectRise
@@ -397,6 +444,16 @@ class TrialRecorder(Node):
             "max_torque": round(self.maxTorque, 4),
             "max_position_error": self.maxPositionError,
             "max_orientation_error": self.maxOrientationError,
+            "task_name": self.taskName,
+            "task_status_received": self.taskStatusReceived,
+            "task_success": (
+                bool(self.taskEverSuccess) if self.taskStatusReceived else None),
+            "task_done": (
+                bool(self.taskEverDone) if self.taskStatusReceived else None),
+            "task_progress": round(self.taskProgressMax, 4),
+            "task_criteria": dict(self.taskCriteriaReached),
+            "task_criteria_last": dict(self.taskCriteria),
+            "task_detail": self.taskDetail,
             "transitions": self.transitions,
             **metrics,
         }
@@ -482,6 +539,7 @@ class TrialRunner:
             "isaac_grasp.launch.py",
             "config:=" + str(self.config.configPath),
             "target_bridge:=true",
+            "task_type:=" + self.config.task,
             "use_sim_time:=" + ("true" if self.config.useSimTime else "false"),
             "command_source:=" + self.config.commandSource,
             "odom_source:=" + self.config.odomSource,
@@ -489,6 +547,8 @@ class TrialRunner:
             "publish_odom:=" + (
                 "false" if self.config.odomSource == "lio" else "true"),
         ]
+        if self.config.plant == "ambench":
+            command.append("target_frame:=world")
         if self.config.odomSource == "lio":
             if self.config.lioConfig:
                 command.append("lio_config:=" + self.config.lioConfig)
@@ -515,6 +575,31 @@ class TrialRunner:
         return command
 
     def buildPlantShellCommand(self):
+        if self.config.plant == "ambench":
+            plantScript = REPO_ROOT / "sim" / "scripts" / "plant" / "run_ambench_bridge.py"
+            plantArgs = [
+                "--task", AmbenchGoal.taskId(self.config.task),
+                "--device", self.config.device,
+                "--num_envs", "1",
+                "--goal-frame", "world",
+                "--target-source", self.config.targetSource,
+            ]
+            plantArgs.extend(["--visualizer", self.config.visualizer])
+            if self.config.livestream >= 0:
+                plantArgs.extend(["--livestream", str(self.config.livestream)])
+            quotedArgs = " ".join(shlex.quote(value) for value in plantArgs)
+            pythonPath = os.pathsep.join([
+                str(REPO_ROOT / "sim" / "scripts"),
+                str(REPO_ROOT.parent / "playground" / "ambench" / "source" / "ambench"),
+            ])
+            parts = [
+                "source /sandbox/ame/tools/anaconda3/etc/profile.d/conda.sh",
+                "conda activate drone",
+                "export PYTHONPATH=%s:$PYTHONPATH" % shlex.quote(pythonPath),
+                "exec python %s %s" % (
+                    shlex.quote(str(plantScript)), quotedArgs),
+            ]
+            return " && ".join(parts)
         plantScript = REPO_ROOT / "sim" / "scripts" / "plant" / "run_ua_quad_plant.py"
         plantArgs = [
             "--visualizer", self.config.visualizer,
@@ -713,8 +798,17 @@ class RegressionConfig:
     def __init__(self, args):
         self.trials = int(args.trials)
         self.seed = int(args.seed)
+        self.plant = str(args.plant)
+        self.task = str(args.task)
+        self.targetSource = str(getattr(args, "target_source", "privileged"))
+        if self.plant == "ambench" and self.task == "grasp":
+            raise ValueError("--task press_button, pull_lever, or push_slider is required with --plant ambench")
         self.targetId = int(args.target_id)
-        self.configPath = Path(args.config).resolve()
+        configPath = args.config
+        if configPath is None:
+            configName = "grasp_ambench.yaml" if self.plant == "ambench" else "grasp.yaml"
+            configPath = REPO_ROOT / "bringup" / "config" / configName
+        self.configPath = Path(configPath).resolve()
         self.outputDir = Path(args.output_dir).resolve()
         self.runSeconds = float(args.run_seconds)
         self.startupTimeout = float(args.startup_timeout)
@@ -732,7 +826,8 @@ class RegressionConfig:
         self.px4Local = bool(args.px4_local)
         self.useSimTime = str(args.use_sim_time).lower() != "false"
         self.commandSource = (
-            "wrench" if (self.usePx4 or self.px4Local) else args.command_source)
+            "wrench" if (self.usePx4 or self.px4Local or args.plant == "ambench")
+            else args.command_source)
         self.vehiclePath = Path(args.vehicle).resolve()
         self.plantBasePos = (
             [float(value) for value in args.plant_base_pos]
@@ -795,10 +890,13 @@ class RegressionRunner:
                 runner = TrialRunner(self.config, trialIndex)
                 result = runner.run()
                 results.append(result)
+                taskText = (
+                    "-" if result.get("task_success") is None
+                    else str(bool(result["task_success"])))
                 print(
-                    "[regression] trial %d success=%s state=%s rise=%.4f "
-                    "duration=%s" % (
-                        trialIndex, result["success"],
+                    "[regression] trial %d success=%s task_success=%s "
+                    "state=%s rise=%.4f duration=%s" % (
+                        trialIndex, result["success"], taskText,
                         result["final_state_name"],
                         result["object_rise"],
                         result["duration_s"]), flush=True)
@@ -851,6 +949,18 @@ class RegressionRunner:
                 continue
             key = item["final_state_name"] or item["failure_reason"] or "unknown"
             failureStates[key] = failureStates.get(key, 0) + 1
+        taskValues = [
+            item.get("task_success") for item in results
+            if item.get("task_success") is not None]
+        taskSuccessCount = sum(1 for value in taskValues if value)
+        criteriaNames = sorted({
+            name for item in results
+            for name in item.get("task_criteria", {})})
+        taskCriteria = {
+            name: all(
+                item.get("task_criteria", {}).get(name, False)
+                for item in results)
+            for name in criteriaNames}
 
         summary = {
             "run_id": self.runId,
@@ -877,6 +987,13 @@ class RegressionRunner:
                 statistics.mean(solveAvgs) if solveAvgs else None),
             "solve_time_max_max": (
                 max(solveMaxes) if solveMaxes else None),
+            "task_success": (all(taskValues) if taskValues else None),
+            "task_success_count": (
+                taskSuccessCount if taskValues else None),
+            "task_success_rate": (
+                taskSuccessCount / max(1, len(results))
+                if taskValues else None),
+            "task_criteria": taskCriteria,
             "stage_durations": stageDurations,
             "stage_durations_mean": stageMeans,
             "results": results,
@@ -895,12 +1012,16 @@ class RegressionRunner:
         lines = [
             "trial,seed,success,final_state,rise_m,duration_s,duration_sim,"
             "max_speed,max_acceleration,max_tilt,max_torque,"
-            "solve_avg_ms,solve_max_ms,detail"]
+            "solve_avg_ms,solve_max_ms,detail,task_success"]
         for item in results:
             solveAvg = item.get("solve_time_avg_ms")
             solveMax = item.get("solve_time_max_ms")
+            taskSuccess = item.get("task_success")
+            taskText = (
+                "" if taskSuccess is None
+                else ("true" if taskSuccess else "false"))
             lines.append(
-                "%d,%d,%s,%s,%.6f,%s,%s,%.4f,%.4f,%.4f,%.4f,%s,%s,%s" % (
+                "%d,%d,%s,%s,%.6f,%s,%s,%.4f,%.4f,%.4f,%.4f,%s,%s,%s,%s" % (
                     item["trial"], item["seed"], item["success"],
                     item["final_state_name"] or "",
                     item["object_rise"],
@@ -910,7 +1031,8 @@ class RegressionRunner:
                     item["max_tilt"], item.get("max_torque", 0.0),
                     "" if solveAvg is None else "%.3f" % solveAvg,
                     "" if solveMax is None else "%.3f" % solveMax,
-                    (item["final_detail"] or "").replace(",", ";")))
+                    (item["final_detail"] or "").replace(",", ";"),
+                    taskText))
         (self.outputDir / "summary.csv").write_text(
             "\n".join(lines) + "\n", encoding="utf-8")
 
@@ -938,12 +1060,21 @@ class RegressionRunner:
             "- MPC 最大求解：%s" % (
                 "-" if summary["solve_time_max_max"] is None
                 else "%.2f ms" % summary["solve_time_max_max"]),
+        ]
+        if summary.get("task_success") is not None:
+            lines.append("- 任务判据成功：%d/%d" % (
+                summary["task_success_count"], summary["trials"]))
+        if summary.get("task_criteria"):
+            lines.append("- 任务子判据：%s" % ", ".join(
+                "%s=%s" % (name, "PASS" if value else "FAIL")
+                for name, value in summary["task_criteria"].items()))
+        lines.extend([
             "",
             "## 逐次结果",
             "",
             "| Trial | Seed | 结果 | 终态 | 上升(m) | 用时(s) | sim用时(s) | 峰值速度(m/s) | 峰值加速度(m/s²) | 峰值倾角(rad) | 峰值力矩(N·m) | 求解max(ms) | Detail |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
-        ]
+        ])
         for item in summary["results"]:
             solveMax = item.get("solve_time_max_ms")
             lines.append(
@@ -979,10 +1110,19 @@ def parseArgs():
         description="Run closed-loop grasp regression trials")
     parser.add_argument("--trials", type=int, default=10)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--plant", choices=["isaac_grasp", "ambench"],
+                        default="isaac_grasp")
+    parser.add_argument("--task",
+                        choices=["grasp", "press_button", "pull_lever", "push_slider"],
+                        default="grasp")
+    parser.add_argument("--target-source", choices=["privileged", "vision"],
+                        default="privileged",
+                        help="AM-Bench target source: privileged state or base-camera geometry fitting")
     parser.add_argument("--target-id", type=int, default=7)
     parser.add_argument(
         "--config",
-        default=str(REPO_ROOT / "bringup" / "config" / "grasp.yaml"))
+        default=None,
+        help="parameter file (default: grasp_ambench.yaml for --plant ambench, grasp.yaml otherwise)")
     parser.add_argument(
         "--output-dir",
         default=str(REPO_ROOT / "sim" / "regression"))

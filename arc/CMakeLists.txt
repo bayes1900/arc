@@ -489,6 +489,21 @@ if(BUILD_TESTING)
     target_link_libraries(test_graspmission arc_grasp)
   endif()
 
+  ament_add_gtest(test_skill test/test_skill.cc)
+  if(TARGET test_skill)
+    target_link_libraries(test_skill arc_grasp)
+  endif()
+
+  ament_add_gtest(test_graspskill test/test_graspskill.cc)
+  if(TARGET test_graspskill)
+    target_link_libraries(test_graspskill arc_grasp)
+  endif()
+
+  ament_add_gtest(test_contactskills test/test_contactskills.cc)
+  if(TARGET test_contactskills)
+    target_link_libraries(test_contactskills arc_grasp)
+  endif()
+
   ament_add_gtest(test_safety test/test_safety.cc)
   if(TARGET test_safety)
     target_link_libraries(test_safety arc_grasp)

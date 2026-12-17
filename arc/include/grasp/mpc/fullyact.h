@@ -183,7 +183,8 @@ public:
         command.mode = 0;
         return true;
     }
-    void setAppliedCommand(const UamCommand& command) override {
+    void setAppliedCommand(const UamCommand& command, double stamp = 0.0) override {
+        (void)stamp;
         uPrev_ = VecXd(10);
         uPrev_.head<3>() = command.force;
         uPrev_.segment<3>(3) = command.torque;
