@@ -24,6 +24,10 @@
   <depend>tbb</depend>
   <depend>sophus</depend>
   <depend>fmt</depend>
+  <depend>urdf</depend>
+  <depend>kdl_parser</depend>
+  <depend>orocos_kdl_vendor</depend>
+  <depend>tinyxml2_vendor</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 

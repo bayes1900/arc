@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <base/manifold/s2.h>
 #include <base/manifold/so3.h>
 #include <base/manifold/vector.h>
@@ -61,7 +61,7 @@ public:
     const std::vector<MatrixState>& s2State() const {
         return s2State_;
     }
-    void boxPlus(const Eigen::Matrix<double, DOF, 1>& delta, double scale = 1.0) {
+    void boxPlus(const Eigen::Matrix<double, DOF, 1>& delta, double scale=1.0) {
         pos.boxPlus(delta.segment<3>(0), scale);
         rot.boxPlus(delta.segment<3>(3), scale);
         offsetRLI.boxPlus(delta.segment<3>(6), scale);
@@ -91,7 +91,7 @@ public:
         grav.boxMinus(sphereDelta, other.grav);
         result.segment<2>(21) = sphereDelta;
     }
-    void oPlus(const Eigen::Matrix<double, DIM, 1>& delta, double scale = 1.0) {
+    void oPlus(const Eigen::Matrix<double, DIM, 1>& delta, double scale=1.0) {
         pos.oPlus(delta.segment<3>(0), scale);
         rot.oPlus(delta.segment<3>(3), scale);
         offsetRLI.oPlus(delta.segment<3>(6), scale);

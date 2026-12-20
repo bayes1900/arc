@@ -12,7 +12,7 @@ class HGrid;
 
 class UniformGrid {
 public:
-    UniformGrid(SdfMap& map, const GridParams& params, int level, MultiMapManager* multiMap=nullptr)
+    UniformGrid(SdfMap& map, const GridParams& params, int level, MultiMapManager* multiMap)
         : map_(map)
         , mp_(map.params())
         , md_(map.data())

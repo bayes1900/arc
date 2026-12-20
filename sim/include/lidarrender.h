@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <base/ros.h>
 
 #include <pcl/point_cloud.h>
@@ -38,7 +38,7 @@ namespace arc {
 
 class LidarRenderNode {
 public:
-    explicit LidarRenderNode(rclcpp::Node::SharedPtr node)
+    LidarRenderNode(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         lidarRate_ = node_->declare_parameter<double>("lidar_rate", 10.0);

@@ -13,11 +13,11 @@ namespace arc {
 
 class HGrid {
 public:
-    HGrid(SdfMap& map, const GridParams& params, const AstarOptions& astarOptions={})
+    HGrid(SdfMap& map, const GridParams& params, const AstarOptions& astarOptions)
         : params_(params)
         , astar_(map, astarOptions)
-        , coarse_(std::make_unique<UniformGrid>(map, params, 1))
-        , fine_(std::make_unique<UniformGrid>(map, params, 2))
+        , coarse_(std::make_unique<UniformGrid>(map, params, 1, nullptr))
+        , fine_(std::make_unique<UniformGrid>(map, params, 2, nullptr))
     {
         coarse_->initializeGrids();
         fine_->initializeGrids();

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <lio/liotypes.h>
 
 namespace arc {

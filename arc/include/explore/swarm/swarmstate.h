@@ -3,8 +3,6 @@
 #include <base/iarc.h>
 #include <explore/swarm/swarmdef.h>
 
-#include <unordered_set>
-
 namespace arc {
 
 class SwarmState {

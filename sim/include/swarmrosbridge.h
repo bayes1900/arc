@@ -173,7 +173,7 @@ public:
 
 class RosSwarmTransport : public SwarmTransport {
 public:
-    explicit RosSwarmTransport(rclcpp::Node::SharedPtr node)
+    RosSwarmTransport(rclcpp::Node::SharedPtr node)
     {
         statePub_ = node->create_publisher<arcmsgs::msg::DroneState>(
             "/swarm_expl/drone_state", rclcpp::QoS(10)
@@ -271,7 +271,7 @@ private:
 class RosTrajectoryTransport {
 public:
     using Handler = std::function<void(int, const LocalTrajectory&)>;
-    explicit RosTrajectoryTransport(rclcpp::Node::SharedPtr node)
+    RosTrajectoryTransport(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         pub_ = node_->create_publisher<arcmsgs::msg::SwarmTrajectory>(

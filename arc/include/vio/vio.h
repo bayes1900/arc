@@ -1,7 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-#include <base/misc.h>
+#include <base/iarc.h>
 #include <base/liegroup.h>
 
 #include <vio/image/pyramid.h>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 
 #define ARC_HOST_DEVICE
 #define ARC_EXTENSION_IMAGE
@@ -89,7 +89,7 @@ struct Image {
     ARC_HOST_DEVICE inline void replace(const T& oldval, const T& newval) {
         Transform([&](const T& val) { return (val == oldval) ? newval : val; });
     }
-    void memset(unsigned char v = 0) {
+    void memset(unsigned char v=0) {
         ensure(isValid(), "VIO check failed");
         if (isContiguous()) {
             std::memset((char*)ptr, v, pitch * h);

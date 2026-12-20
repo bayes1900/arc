@@ -24,7 +24,6 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TrajectoryMetrics.msg"
   "msg/TargetPose.msg"
   "msg/UamCommand.msg"
-  "msg/AttitudeCommand.msg"
   "msg/GraspCommand.msg"
   "msg/GraspState.msg"
   "msg/LioStatus.msg"

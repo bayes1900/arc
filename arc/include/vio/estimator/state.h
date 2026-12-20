@@ -1,14 +1,11 @@
 #pragma once
 
-#include <base/base.h>
-
-#include <atomic>
-
 #include <sophus/se3.hpp>
 
 #include <vio/imu/state.h>
 #include <vio/opticalflow/base.h>
 #include <vio/viodef.h>
+#include <base/iarc.h>
 #include <base/liegroup.h>
 
 namespace arc {
@@ -44,7 +41,7 @@ struct PoseVelBiasStateWithLin {
         stateCurrent_ = stateLinearized_;
     }
 
-    explicit PoseVelBiasStateWithLin(const PoseVelBiasState& other)
+    PoseVelBiasStateWithLin(const PoseVelBiasState& other)
         : linearized_(false)
         , stateLinearized_(other)
     {
@@ -107,7 +104,7 @@ struct PoseStateWithLin {
         delta_.setZero();
     };
 
-    PoseStateWithLin(int64_t tNs, const Sophus::SE3d& tWI, bool linearized = false)
+    PoseStateWithLin(int64_t tNs, const Sophus::SE3d& tWI, bool linearized)
         : linearized_(linearized)
         , poseLinearized_(tNs, tWI)
     {
@@ -116,7 +113,7 @@ struct PoseStateWithLin {
         tWICurrent_ = tWI;
     }
 
-    explicit PoseStateWithLin(const PoseVelBiasStateWithLin& other)
+    PoseStateWithLin(const PoseVelBiasStateWithLin& other)
         : linearized_(other.linearized_)
         , delta_(other.delta_.head<6>())
         , poseLinearized_(other.stateLinearized_.tNs, other.stateLinearized_.tWI)

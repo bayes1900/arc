@@ -1,9 +1,6 @@
 #pragma once
 
-#include <memory>
-#include <string>
-#include <vector>
-
+#include <base/iarc.h>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -19,7 +16,7 @@ namespace arc {
 
 class VioNode {
 public:
-    explicit VioNode(rclcpp::Node::SharedPtr node);
+    VioNode(rclcpp::Node::SharedPtr node);
     ~VioNode();
 
     VioNode(const VioNode&) = delete;

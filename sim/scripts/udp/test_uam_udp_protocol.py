@@ -82,11 +82,14 @@ class UdpProtocolTest(unittest.TestCase):
     def testCommandRoundTrip(self):
         payload = encodeCommand(
             [1.0, 2.0, 3.0], [0.1, 0.2, 0.3],
-            [0.0, 1.4, 1.3, 1.4], 0.5, 0, seq=7)
+            [0.0, 1.4, 1.3, 1.4], 0.5, seq=7)
         command = decodeCommand(payload)
         self.assertEqual(command["seq"], 7)
+        self.assertEqual(command["kind"], "wrench")
         self.assertEqual(command["force"], [1.0, 2.0, 3.0])
+        self.assertEqual(command["torque"], [0.1, 0.2, 0.3])
         self.assertEqual(command["joint"], [0.0, 1.4, 1.3, 1.4])
+        self.assertNotIn("mode", command)
 
     def testTaskStatusRoundTrip(self):
         payload = encodeTaskStatus(

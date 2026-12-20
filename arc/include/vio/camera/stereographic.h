@@ -1,14 +1,12 @@
 #pragma once
 
-#include <Eigen/Dense>
-
-#include <base/base.h>
+#include <base/iarc.h>
 
 namespace arc {
 
 class StereographicParam {
 public:
-    static inline Vec2d project(const Vec4d& p3d, Mat24d* dRDP = nullptr) {
+    static inline Vec2d project(const Vec4d& p3d, Mat24d* dRDP=nullptr) {
         const double sqrt = p3d.head<3>().norm();
         const double norm = p3d[2] + sqrt;
         const double normInv = double(1) / norm;
@@ -28,7 +26,7 @@ public:
         }
         return res;
     }
-    static inline Vec4d unproject(const Vec2d& proj, Mat42d* dRDP = nullptr) {
+    static inline Vec4d unproject(const Vec2d& proj, Mat42d* dRDP=nullptr) {
         const double x2 = proj[0] * proj[0];
         const double y2 = proj[1] * proj[1];
         const double r2 = x2 + y2;

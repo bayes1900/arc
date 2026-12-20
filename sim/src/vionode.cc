@@ -1,9 +1,5 @@
+#include <base/iarc.h>
 #include "vionode.h"
-
-#include <algorithm>
-#include <limits>
-#include <cmath>
-#include <stdexcept>
 
 #include <opencv2/imgproc.hpp>
 #include <sensor_msgs/image_encodings.hpp>
@@ -21,7 +17,8 @@ VioNode::VioNode(rclcpp::Node::SharedPtr node)
 {
     loadParams_();
     loadCalibration_();
-    pipeline_ = std::make_unique<VioPipeline>(config_, calibration_);
+    pipeline_ = std::make_unique<VioPipeline>(
+        config_, calibration_, Eigen::Vector3d(0.0, 0.0, -9.81));
     initRos_();
 }
 

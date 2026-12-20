@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Eigen/Dense>
+#include <base/iarc.h>
 
 namespace arc {
 

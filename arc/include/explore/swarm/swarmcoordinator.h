@@ -21,8 +21,8 @@ public:
         GridAllocator& allocator,
         SwarmTransport& transport,
         ExplorationData& data,
-        const SwarmParams& params = {},
-        DiagnosticsRecorder* diagnostics = nullptr
+        const SwarmParams& params,
+        DiagnosticsRecorder* diagnostics
     )
         : droneId_(droneId)
         , droneNum_(droneNum)
@@ -45,7 +45,7 @@ public:
         ego.vel = vel;
         ego.yaw = yaw;
     }
-    void tick(double now, bool allowInitiate = true) {
+    void tick(double now, bool allowInitiate=true) {
         if (lastStatePublishTime_ < 0.0 || now - lastStatePublishTime_ >= params_.droneStateInterval) {
             lastStatePublishTime_ = now;
             DroneState state = swarmState_.state(droneId_);

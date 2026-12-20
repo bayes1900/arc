@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <vio/vio.h>
 
 namespace arc {
@@ -10,7 +10,7 @@ public:
     VioPipeline(
         const VioConfig& config,
         const Calibration<double>& calibration,
-        const Eigen::Vector3d& gravity=Eigen::Vector3d(0.0, 0.0, -9.81)
+        const Eigen::Vector3d& gravity
     )
         : config_(config)
         , calibration_(calibration)

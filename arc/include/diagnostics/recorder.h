@@ -7,8 +7,6 @@
 #include <diagnostics/stage.h>
 #include <diagnostics/types.h>
 
-#include <string>
-
 namespace arc {
 
 struct DiagFailure {

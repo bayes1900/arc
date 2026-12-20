@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vio/imu/state.h>
-#include <base/base.h>
+#include <base/iarc.h>
 #include <base/liegroup.h>
 
 namespace arc {
@@ -17,9 +17,9 @@ public:
         const PoseVelState& currState,
         const ImuData& data,
         PoseVelState& nextState,
-        MatNN* dNextDCurr = nullptr,
-        MatN3* dNextDAccel = nullptr,
-        MatN3* dNextDGyro = nullptr
+        MatNN* dNextDCurr=nullptr,
+        MatN3* dNextDAccel=nullptr,
+        MatN3* dNextDGyro=nullptr
     ) {
         ensure(data.tNs > currState.tNs, "IMU timestamps must increase");
         int64_t dtNs = data.tNs - currState.tNs;
@@ -99,10 +99,10 @@ public:
         const PoseVelState& state1,
         const Vec3d& currBg,
         const Vec3d& currBa,
-        MatNN* dResDState0 = nullptr,
-        MatNN* dResDState1 = nullptr,
-        MatN3* dResDBg = nullptr,
-        MatN3* dResDBa = nullptr
+        MatNN* dResDState0=nullptr,
+        MatNN* dResDState1=nullptr,
+        MatN3* dResDBg=nullptr,
+        MatN3* dResDBa=nullptr
     ) const {
         double dt = deltaState_.tNs * double(1e-9);
         Vec9d res;

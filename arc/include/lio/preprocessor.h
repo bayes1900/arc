@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <lio/lioconfig.h>
 #include <lio/liotypes.h>
 
@@ -8,7 +8,7 @@ namespace arc {
 
 class PointPreprocessor {
 public:
-    explicit PointPreprocessor(const LioConfig& config) : config_(config) {
+    PointPreprocessor(const LioConfig& config) : config_(config) {
         config_.blindSq = config_.blind * config_.blind;
         ensure(config_.lidarType != LidarType::Avia, "Livox CustomMsg is handled by the ROS node adapter, not the core preprocessor");
     }

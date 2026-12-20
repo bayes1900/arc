@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <vio/opticalflow/base.h>
 #include <vio/estimator/state.h>
 
@@ -66,6 +66,5 @@ public:
     virtual void addIMUToQueue(const ImuData::Ptr& data) = 0;
     virtual void addVisionToQueue(const OpticalFlowResult::Ptr& data) = 0;
 };
-
 
 } // arc

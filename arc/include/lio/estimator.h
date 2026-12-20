@@ -1,26 +1,24 @@
 #pragma once
 
-#include <base/base.h>
 #include <lio/imuprocessor.h>
 #include <lio/lioconfig.h>
 #include <lio/liotypes.h>
 #include <lio/mapmanager.h>
+#include <base/iarc.h>
 #include <base/manifold/math.h>
 #include <lio/geometry.h>
 #include <lio/ekf.h>
-
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/filters/impl/filter.hpp>
 #include <pcl/filters/impl/voxel_grid.hpp>
 #include <pcl/impl/pcl_base.hpp>
-
 #include <omp.h>
 
 namespace arc {
 
 class LioEstimator {
 public:
-    explicit LioEstimator(const LioConfig& config)
+    LioEstimator(const LioConfig& config)
         : config_(config)
         , imuProcessor_(config)
         , map_(config)

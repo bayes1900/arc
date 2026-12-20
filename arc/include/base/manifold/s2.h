@@ -1,7 +1,5 @@
 #pragma once
 
-#include <cmath>
-#include <Eigen/Core>
 #include <base/manifold/math.h>
 #include <base/manifold/so3.h>
 #include <base/manifold/vector.h>
@@ -33,11 +31,11 @@ public:
         vec.normalize();
         vec *= LENGTH;
     }
-    explicit ManifoldS2(const Vector& value) : vec(value) {
+    ManifoldS2(const Vector& value) : vec(value) {
         vec.normalize();
         vec *= LENGTH;
     }
-    void boxPlus(const Eigen::Matrix<Scalar, 2, 1>& delta, Scalar scale = Scalar(1)) {
+    void boxPlus(const Eigen::Matrix<Scalar, 2, 1>& delta, Scalar scale=Scalar(1)) {
         Eigen::Matrix<Scalar, 3, 2> bx;
         s2Bx(bx);
         const Vector bu = bx * delta;
@@ -62,7 +60,7 @@ public:
         otherCopy.s2Bx(bx);
         result = theta / vSin * bx.transpose() * hat<Scalar>(other.vec) * vec;
     }
-    void oPlus(const Eigen::Matrix<Scalar, 3, 1>& delta, Scalar scale = Scalar(1)) {
+    void oPlus(const Eigen::Matrix<Scalar, 3, 1>& delta, Scalar scale=Scalar(1)) {
         const ManifoldSo3<Scalar> rotation = ManifoldSo3<Scalar>::exp(delta, scale);
         vec = rotation.toRotationMatrix() * vec;
     }

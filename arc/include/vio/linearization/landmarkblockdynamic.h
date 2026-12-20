@@ -1,9 +1,8 @@
 #pragma once
 
-#include <base/base.h>
 #include <vio/estimator/projection.h>
-#include <Eigen/Sparse>
 #include <vio/linearization/landmarkblock.h>
+#include <base/iarc.h>
 #include <base/liegroup.h>
 
 namespace arc {
@@ -22,7 +21,7 @@ public:
         const Calibration<double>& calib,
         const AbsOrderMap& aom,
         const Options& options,
-        const std::map<TimeCamId, size_t>* relOrder = nullptr
+        const std::map<TimeCamId, size_t>* relOrder=nullptr
    ) override {
         ensure(state_ == State::UNINITIALIZED, "VIO check failed");
         (void)(relOrder);

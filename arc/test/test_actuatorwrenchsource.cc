@@ -21,6 +21,11 @@ TEST(ActuatorWrenchSourceTest, BufferedSourceRoundTripsSample) {
     EXPECT_DOUBLE_EQ(stored.stamp, 0.5);
     EXPECT_TRUE(source.fresh(0.55, 0.1));
     EXPECT_FALSE(source.fresh(0.7, 0.1));
+    EXPECT_FALSE(source.fresh(0.4, 0.1));
+    arc::ActuatorWrenchSample freshSample;
+    EXPECT_TRUE(source.freshSample(0.55, 0.1, freshSample));
+    EXPECT_TRUE(freshSample.forceWorld.isApprox(sample.forceWorld));
+    EXPECT_FALSE(source.freshSample(0.7, 0.1, freshSample));
 }
 
 TEST(ActuatorWrenchSourceTest, ResetClearsSample) {

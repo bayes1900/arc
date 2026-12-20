@@ -2,8 +2,6 @@
 
 #include <base/iarc.h>
 
-#include <mutex>
-
 namespace arc {
 
 struct ActuatorWrenchSample {
@@ -13,30 +11,32 @@ struct ActuatorWrenchSample {
     bool valid{false};
 };
 
-class ActuatorWrenchSource {
-public:
-    virtual ~ActuatorWrenchSource() = default;
-    virtual ActuatorWrenchSample sample() const = 0;
-    virtual void reset() = 0;
-};
-
-class BufferedActuatorWrenchSource : public ActuatorWrenchSource {
+class BufferedActuatorWrenchSource {
 public:
     void update(const ActuatorWrenchSample& sample) {
         std::lock_guard<std::mutex> lock(mutex_);
         sample_ = sample;
     }
-    ActuatorWrenchSample sample() const override {
+    ActuatorWrenchSample sample() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return sample_;
     }
-    void reset() override {
+    void reset() {
         std::lock_guard<std::mutex> lock(mutex_);
         sample_ = ActuatorWrenchSample();
     }
     bool fresh(double now, double timeout) const {
+        ActuatorWrenchSample sample;
+        return freshSample(now, timeout, sample);
+    }
+    bool freshSample(double now, double timeout, ActuatorWrenchSample& sample) const {
         std::lock_guard<std::mutex> lock(mutex_);
-        return sample_.valid && now - sample_.stamp <= timeout;
+        const double age = now - sample_.stamp;
+        if (!sample_.valid || !std::isfinite(age) || age < 0.0 || age > timeout) {
+            return false;
+        }
+        sample = sample_;
+        return true;
     }
 private:
     mutable std::mutex mutex_;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <sophus/se3.hpp>
-#include <base/base.h>
+#include <base/iarc.h>
 
 namespace arc {
 

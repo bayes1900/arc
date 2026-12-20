@@ -3,11 +3,6 @@
 #include <base/iarc.h>
 #include <explore/tsp/tspdef.h>
 
-#include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <string>
-
 namespace arc {
 
 class TsplibWriter {
@@ -57,7 +52,7 @@ public:
         const std::string& parPath,
         const std::string& problemPath,
         const std::string& tourPath,
-        const std::string& solutionPath = ""
+        const std::string& solutionPath=""
     ) {
         std::ofstream file(parPath);
         if (!file.is_open()) {

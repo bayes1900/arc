@@ -33,6 +33,10 @@ find_package(Eigen3 REQUIRED CONFIG)
 find_package(NLopt REQUIRED)
 find_package(TBB REQUIRED)
 find_package(fmt REQUIRED)
+find_package(urdf REQUIRED)
+find_package(kdl_parser REQUIRED)
+find_path(TINYXML2_INCLUDE_DIR tinyxml2.h REQUIRED)
+find_library(TINYXML2_LIBRARY tinyxml2 REQUIRED)
 find_path(SOPHUS_INCLUDE_DIR sophus/se3.hpp PATHS /opt/ros/humble/include REQUIRED)
 
 file(GLOB LKH_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lkh/src/*.c)
@@ -58,6 +62,7 @@ target_include_directories(arc SYSTEM INTERFACE
   ${PCL_INCLUDE_DIRS}
   ${OpenCV_INCLUDE_DIRS}
   ${NLOPT_INCLUDE_DIRS}
+  ${TINYXML2_INCLUDE_DIR}
 )
 
 target_link_libraries(arc INTERFACE
@@ -69,6 +74,10 @@ target_link_libraries(arc INTERFACE
   geometry_msgs::geometry_msgs
   visualization_msgs::visualization_msgs
   ${NLOPT_LIBRARIES}
+  urdf::urdf
+  kdl_parser::kdl_parser
+  orocos-kdl
+  ${TINYXML2_LIBRARY}
 )
 
 add_library(arc_vio INTERFACE)
@@ -132,6 +141,7 @@ target_include_directories(arc_grasp INTERFACE
 target_link_libraries(arc_grasp INTERFACE
   arc
   Eigen3::Eigen
+  yaml-cpp
 )
 
 option(ARC_BUILD_GRASP_MPC "Build the acados UAM MPC wrapper" OFF)
@@ -336,11 +346,30 @@ ament_export_dependencies(
   fmt
   nlohmann_json
   yaml-cpp
+  urdf
+  kdl_parser
+  orocos_kdl_vendor
 )
 ament_export_include_directories(include)
 
 if(BUILD_TESTING)
+  add_compile_definitions(
+    ARC_TEST_URDF_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../bringup/urdf/ua_quad.urdf"
+  )
   find_package(ament_cmake_gtest REQUIRED)
+
+  ament_add_gtest(test_iterm test/test_iterm.cc)
+  if(TARGET test_iterm)
+    target_link_libraries(test_iterm arc_grasp)
+  endif()
+
+  ament_add_gtest(test_graspconfig test/test_graspconfig.cc)
+  if(TARGET test_graspconfig)
+    target_link_libraries(test_graspconfig arc yaml-cpp)
+    ament_target_dependencies(test_graspconfig rclcpp)
+    target_compile_definitions(test_graspconfig PRIVATE
+      ARC_BRINGUP_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../bringup/config")
+  endif()
 
   ament_add_gtest(test_planning test/test_planning.cc)
   if(TARGET test_planning)
@@ -479,11 +508,6 @@ if(BUILD_TESTING)
     target_link_libraries(test_tasktrajectory arc_grasp)
   endif()
 
-  ament_add_gtest(test_attitudecontroller test/test_attitudecontroller.cc)
-  if(TARGET test_attitudecontroller)
-    target_link_libraries(test_attitudecontroller arc_grasp)
-  endif()
-
   ament_add_gtest(test_graspskills test/test_graspskills.cc)
   if(TARGET test_graspskills)
     target_link_libraries(test_graspskills arc_grasp)
@@ -517,6 +541,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_armdynamics test/test_armdynamics.cc)
   if(TARGET test_armdynamics)
     target_link_libraries(test_armdynamics arc_grasp)
+  endif()
+
+  ament_add_gtest(test_robotmodel test/test_robotmodel.cc)
+  if(TARGET test_robotmodel)
+    target_link_libraries(test_robotmodel arc_grasp)
   endif()
 
   ament_add_gtest(test_actuatorwrenchsource test/test_actuatorwrenchsource.cc)
@@ -557,6 +586,16 @@ if(BUILD_TESTING)
       set_target_properties(test_mhewrenchestimator PROPERTIES BUILD_RPATH "${ACADOS_SOURCE_DIR}/lib")
       set_tests_properties(test_mhewrenchestimator PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${ACADOS_SOURCE_DIR}/lib")
     endif()
+  endif()
+
+  add_executable(urdf_model_dump test/urdf_model_dump.cc)
+  target_link_libraries(urdf_model_dump arc_grasp)
+  if(EXISTS "/usr/bin/python3")
+    add_test(NAME test_urdf_parity
+      COMMAND /usr/bin/python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_urdf_parity.py
+        $<TARGET_FILE:urdf_model_dump>)
+    set_tests_properties(test_urdf_parity PROPERTIES ENVIRONMENT
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/tools/mpc")
   endif()
 endif()
 

@@ -6,7 +6,7 @@ Isaac Lab runs in its own Python environment and cannot import the ROS 2
 ```text
 Isaac Lab (Python, no rclpy)
     -- state UDP :46000 -->  isaac_uam_bridge.py (ROS 2, /usr/bin/python3)
-    <-- command UDP :46001 --  /control/uam_cmd
+    <-- command UDP :46001 --  /control/uam_cmd (force + torque + arm + gripper)
 ```
 
 ## Layout
@@ -42,9 +42,11 @@ Published topics:
 - `sim/wrench_truth` (`arcmsgs/ActuatorWrench`) — injected disturbance truth
 - TF `world -> base_link`
 
-Subscribed topic:
+Subscribed topic (for both quadrotor and full_act):
 
-- `control/uam_cmd` (`arcmsgs/UamCommand`)
+- `control/uam_cmd` (`arcmsgs/UamCommand`): world-frame force + body-frame
+  torque + arm joint targets + gripper. The UnderAct MPC computes rotor thrusts
+  and converts them to the equivalent wrench before publishing.
 
 ## Isaac Lab side
 
@@ -62,7 +64,7 @@ while simulation_app.is_running():
     command = side.pollCommand()
     if command is not None:
         robot_io.apply(RobotCommand(
-            force_b=torch.tensor(command["force"], device=robot.device),
+            force_w=torch.tensor(command["force"], device=robot.device),
             torque_b=torch.tensor(command["torque"], device=robot.device),
             arm_position_targets=torch.tensor([command["joint"]], device=robot.device),
             gripper_position_targets=...,
@@ -128,11 +130,11 @@ Launch the ROS side with world-frame targets and the task skill:
 ```bash
 ros2 launch arc_bringup isaac_grasp.launch.py \
   config:=$(ros2 pkg prefix arc_bringup)/share/arc_bringup/config/grasp_ambench.yaml \
-  task_type:=press_button target_frame:=world command_source:=wrench
+  task_type:=press_button target_frame:=world aircraft_type:=quadrotor
 ```
 
-Or run the regression entry point (AM-Bench mode forces `command_source:=wrench`
-and passes `task_type`/`target_frame:=world` to the launch):
+Or run the regression entry point (AM-Bench passes `task_type`/`target_frame:=world`
+and `aircraft_type` to the launch; default `aircraft_type` is `quadrotor`):
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -147,7 +149,8 @@ selects the matching tool skill chain (`ReachSkill -> ContactSkill ->
 RetreatSkill`) in `GoalMode::Tool`, using the same MPC solver as grasping. The
 per-task approach/contact offsets and timing are configured in
 `bringup/config/grasp_ambench.yaml` (the default config for `--plant ambench`),
-including `tool_*`, `pull_lever_*`, and `push_slider_*`.
+which extends `grasp.yaml` and only overrides the AM-Bench differences under
+`tasks.tool` (for example `tasks.tool.contact.depth`).
 
 Pass `--target-source vision` to replace the privileged goal with depth-based
 geometric fitting:
@@ -170,14 +173,25 @@ wall normal, fit type, and pixel counts are logged once as
 
 The AM-Bench adapter streams task criteria over UDP 46003; `isaac_uam_bridge.py`
 republishes them as `sim/task_status` (`arcmsgs/TaskStatus`: task, success, done,
-criteria_names/criteria_values, progress). `grasp_node` latches a matching task
-success until the mission ends, so the contact skill can complete on task
-success (`tool_contact_use_task_success: true`) and then retreat. The regression
-recorder stores `task_success` and per-criterion values in each trial and in
-`summary.json` (`task_success`, `task_success_rate`, `task_criteria`),
-preferring `task_success` over the legacy object-rise check for success. The
-adapter suppresses AM-Bench automatic episode resets so the ARC skill can finish
-its retreat after the task criterion is met.
+criteria_names/criteria_values, progress) for regression recording. The grasp
+node's object verifier uses target rise and gripper state/effort, not
+`task_status`, to decide `objectSecured`. The regression recorder stores
+`task_success` and per-criterion values in each trial and in `summary.json`
+(`task_success`, `task_success_rate`, `task_criteria`), preferring `task_success`
+over the legacy object-rise check for success. The adapter suppresses AM-Bench
+automatic episode resets so the ARC skill can finish its retreat after the task
+criterion is met.
+
+## Grasp node configuration
+
+`grasp_node` loads the nested YAML passed to launch as `config:=<path>` via its
+`config_file` ROS parameter. Defaults live in
+`arc/include/manipulation/config/`, with one config struct per YAML section;
+modules consume those blocks directly. Config files support `extends` for
+relative overlays (for example `grasp_ambench.yaml` extends `grasp.yaml`).
+Unknown keys or out-of-range values fail startup.
+The node logs the resolved configuration summary at startup. Launch still
+overrides `aircraft_type`, `task_type`, and `lio_status_topic`.
 
 ## Standalone UA-Quad plant
 
@@ -264,7 +278,7 @@ reaches `DONE` or `ABORT`. Output goes to `sim/regression/<timestamp>/`
 
 Useful options:
 
-- `--config`: parameter file, default `bringup/config/grasp_baseline.yaml`
+- `--config`: grasp config file (nested YAML, supports `extends`), default `bringup/config/grasp_ambench.yaml` for `--plant ambench` and `bringup/config/grasp.yaml` otherwise
 - `--run-seconds`: timeout after START, default 75 s
 - `--startup-timeout`: timeout while waiting for the plant, default 240 s
 - `--seed`: base seed, trial `i` uses `seed + i`
@@ -272,8 +286,9 @@ Useful options:
 ## Wrench estimation and disturbance regression
 
 `grasp_node` can use the analytic estimator or the 17-state acados MHE. The MHE
-is enabled with `wrench_est_backend: mhe` and falls back to the analytic
-estimator when the solver is unavailable or keeps failing.
+is enabled with `wrench.enabled: true` and `wrench.backend: mhe` (see
+`bringup/config/grasp_fast.yaml`) and falls back to the analytic estimator when
+the solver is unavailable or keeps failing.
 
 Monitoring topics:
 

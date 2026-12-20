@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -80,7 +80,11 @@ public:
         PointType point;
         float dist = 0.0f;
 
-        PointTypeCmp(PointType p = PointType(), float d = INFINITY) {
+        PointTypeCmp()
+            : point() {
+            dist = INFINITY;
+        }
+        PointTypeCmp(PointType p, float d) {
             point = p;
             dist = d;
         }
@@ -95,7 +99,7 @@ public:
 
     class ManualHeap {
     public:
-        explicit ManualHeap(int maxCapacity = 100)
+        ManualHeap(int maxCapacity)
             : heap_(new PointTypeCmp[maxCapacity])
             , heapSize_(0)
             , cap_(maxCapacity)
@@ -298,7 +302,7 @@ private:
     static bool pointCmpZ_(const PointType& a, const PointType& b);
 
 public:
-    explicit KdTree(float deleteParam = 0.5f, float balanceParam = 0.6f, float boxLength = 0.2f);
+    KdTree(float deleteParam, float balanceParam, float boxLength);
     ~KdTree();
     KdTree(const KdTree&) = delete;
     KdTree& operator=(const KdTree&) = delete;
@@ -315,7 +319,7 @@ public:
         downsampleSize_ = downsampleParam;
     }
 
-    void initialize(float deleteParam = 0.5f, float balanceParam = 0.7f, float boxLength = 0.2f);
+    void initialize(float deleteParam, float balanceParam, float boxLength);
     int size();
     int validNum();
     void rootAlpha(float& alphaBal, float& alphaDel);
@@ -325,7 +329,7 @@ public:
         int kNearest,
         PointVector& nearestPoints,
         std::vector<float>& pointDistance,
-        float maxDist = INFINITY
+        float maxDist=INFINITY
     );
     void boxSearch(const BoxPointType& boxOfPoint, PointVector& storage);
     void radiusSearch(PointType point, float radius, PointVector& storage);

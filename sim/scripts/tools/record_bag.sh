@@ -25,7 +25,6 @@ defaultTopics=(
     /grasp/tip_pose
     /grasp/command
     /control/uam_cmd
-    /control/attitude_cmd
     /perception/object_pose
     /tracking/output
     /pose_estimation/output

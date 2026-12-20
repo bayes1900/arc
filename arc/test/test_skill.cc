@@ -1,17 +1,13 @@
+#include <base/iarc.h>
 #include <gtest/gtest.h>
 
 #include <manipulation/tasks/script.h>
-
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
 
 class CountingSkill : public arc::Skill {
 public:
-    CountingSkill(std::string name, int ticks, bool fail = false)
+    CountingSkill(std::string name, int ticks, bool fail=false)
         : name_(std::move(name))
         , ticks_(ticks)
         , fail_(fail)
@@ -22,6 +18,15 @@ public:
     void reset(double now) override {
         (void)now;
         count_ = 0;
+    }
+    arc::SkillOutput entryOutput(const arc::SkillInput& input) const override {
+        (void)input;
+        arc::SkillOutput output;
+        output.status = arc::SkillStatus::RUNNING;
+        output.state = arc::TaskState::TRACK;
+        output.gripper = 0.25;
+        output.active = true;
+        return output;
     }
     arc::SkillOutput tick(const arc::SkillInput& input) override {
         (void)input;
@@ -58,13 +63,14 @@ arc::SkillInput makeInput(double now) {
     arc::SkillInput input;
     input.now = now;
     input.targetValid = true;
+    input.targetPoseValid = true;
     return input;
 }
 
 TEST(TaskScriptTest, RunsSingleSkillToDone) {
     std::vector<std::unique_ptr<arc::Skill>> skills;
     skills.push_back(std::make_unique<CountingSkill>("one", 2));
-    arc::TaskScript script(std::move(skills));
+    arc::TaskScript script(std::move(skills), arc::TaskScriptConfig());
     script.start(7, 0.0);
     EXPECT_EQ(script.state(), arc::TaskState::SEARCH);
     EXPECT_TRUE(script.active());
@@ -88,11 +94,16 @@ TEST(TaskScriptTest, AdvancesToNextSkill) {
     skills.push_back(std::make_unique<CountingSkill>("one", 1));
     auto* second = new CountingSkill("two", 1);
     skills.push_back(std::unique_ptr<arc::Skill>(second));
-    arc::TaskScript script(std::move(skills));
+    arc::TaskScript script(std::move(skills), arc::TaskScriptConfig());
     script.start(3, 0.0);
 
-    const arc::SkillOutput first = script.tick(makeInput(0.1));
-    EXPECT_EQ(first.status, arc::SkillStatus::DONE);
+    const arc::SkillOutput entered = script.tick(makeInput(0.1));
+    EXPECT_EQ(entered.status, arc::SkillStatus::RUNNING);
+    EXPECT_EQ(entered.state, arc::TaskState::TRACK);
+    EXPECT_EQ(entered.gripper, 0.25);
+    EXPECT_EQ(second->count(), 0);
+    const arc::SkillOutput done = script.tick(makeInput(0.2));
+    EXPECT_EQ(done.status, arc::SkillStatus::DONE);
     EXPECT_EQ(second->count(), 1);
     EXPECT_EQ(script.targetId(), 3);
 }
@@ -100,7 +111,7 @@ TEST(TaskScriptTest, AdvancesToNextSkill) {
 TEST(TaskScriptTest, FailureAborts) {
     std::vector<std::unique_ptr<arc::Skill>> skills;
     skills.push_back(std::make_unique<CountingSkill>("bad", 1, true));
-    arc::TaskScript script(std::move(skills));
+    arc::TaskScript script(std::move(skills), arc::TaskScriptConfig());
     script.start(1, 0.0);
 
     const arc::SkillOutput output = script.tick(makeInput(0.1));
@@ -114,7 +125,7 @@ TEST(TaskScriptTest, FailureAborts) {
 TEST(TaskScriptTest, RetryRestartsSkills) {
     std::vector<std::unique_ptr<arc::Skill>> skills;
     skills.push_back(std::make_unique<CountingSkill>("one", 2));
-    arc::TaskScript script(std::move(skills));
+    arc::TaskScript script(std::move(skills), arc::TaskScriptConfig());
     script.start(1, 0.0);
     EXPECT_EQ(script.tick(makeInput(0.1)).status, arc::SkillStatus::RUNNING);
     script.retry(1.0);
@@ -127,11 +138,11 @@ TEST(TaskScriptTest, RetryRestartsSkills) {
 TEST(TaskScriptTest, AbortDeactivatesOutput) {
     std::vector<std::unique_ptr<arc::Skill>> skills;
     skills.push_back(std::make_unique<CountingSkill>("one", 5));
-    arc::TaskScript script(std::move(skills));
+    arc::TaskScript script(std::move(skills), arc::TaskScriptConfig());
     script.start(1, 0.0);
     const arc::SkillOutput running = script.tick(makeInput(0.1));
     EXPECT_TRUE(running.active);
-    script.abort(0.2, arc::TaskResult::FATAL, "tilt limit");
+    script.abort(arc::TaskResult::FATAL, "tilt limit");
     const arc::SkillOutput aborted = script.tick(makeInput(0.3));
     EXPECT_FALSE(aborted.active);
     EXPECT_EQ(aborted.state, arc::TaskState::ABORT);
@@ -143,7 +154,7 @@ TEST(TaskScriptTest, AbortDeactivatesOutput) {
 TEST(TaskScriptTest, ResetReturnsToIdle) {
     std::vector<std::unique_ptr<arc::Skill>> skills;
     skills.push_back(std::make_unique<CountingSkill>("one", 2));
-    arc::TaskScript script(std::move(skills));
+    arc::TaskScript script(std::move(skills), arc::TaskScriptConfig());
     script.start(1, 0.0);
     script.tick(makeInput(0.1));
     script.reset(2.0);

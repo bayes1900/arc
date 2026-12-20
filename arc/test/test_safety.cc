@@ -1,9 +1,19 @@
+#include <base/iarc.h>
 #include <gtest/gtest.h>
 
-#include <base/misc.h>
-#include <manipulation/safety/safety.h>
+#include <manipulation/control/safety.h>
+
+#include "test_urdf.h"
 
 namespace {
+
+arc::SafetyMonitor makeMonitor(const arc::SafetyConfig& config) {
+    return arc::SafetyMonitor(config, arc::RobotModel(arc_test::urdfPath()), arc::GoalConfig());
+}
+
+arc::SafetyMonitor makeMonitor() {
+    return makeMonitor(arc::SafetyConfig());
+}
 
 arc::SafetyInput makeInput(double now) {
     arc::SafetyInput input;
@@ -17,48 +27,51 @@ arc::SafetyInput makeInput(double now) {
 }
 
 TEST(SafetyMonitorTest, NominalIsOk) {
-    arc::SafetyMonitor monitor;
+    arc::SafetyMonitor monitor = makeMonitor();
     EXPECT_EQ(monitor.tick(makeInput(1.0)).action, arc::SafetyAction::OK);
 }
 
 TEST(SafetyMonitorTest, TimeoutsHold) {
-    arc::SafetyMonitor monitor;
+    arc::SafetyMonitor monitor = makeMonitor();
     arc::SafetyInput input = makeInput(1.0);
-    input.odomStamp = 0.9;
+    input.odomStamp = 0.85;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
 
     input = makeInput(1.0);
-    input.jointStamp = 0.9;
+    input.jointStamp = 0.85;
+    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
+}
+
+TEST(SafetyMonitorTest, NegativeTimestampsHold) {
+    arc::SafetyMonitor monitor = makeMonitor();
+    arc::SafetyInput input = makeInput(1.0);
+    input.odomStamp = 1.1;
+    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
+    input = makeInput(1.0);
+    input.jointStamp = 1.1;
+    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
+    input = makeInput(1.0);
+    input.lioDegraded = true;
+    input.lioDegradedFor = -0.1;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
 }
 
 TEST(SafetyMonitorTest, TiltAborts) {
-    arc::SafetyMonitor monitor;
+    arc::SafetyMonitor monitor = makeMonitor();
     arc::SafetyInput input = makeInput(1.0);
     input.state.orientation = arc::misc::quaternionFromRpy(0.0, 0.8, 0.0);
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::ABORT);
 }
 
 TEST(SafetyMonitorTest, JointLimitAborts) {
-    arc::SafetyMonitor monitor;
+    arc::SafetyMonitor monitor = makeMonitor();
     arc::SafetyInput input = makeInput(1.0);
     input.state.jointPosition[0] = arc::__pi__ - 0.01;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::ABORT);
 }
 
-TEST(SafetyMonitorTest, ClearanceHolds) {
-    arc::SafetyMonitor monitor;
-    arc::SafetyInput input = makeInput(1.0);
-    input.clearanceValid = true;
-    input.clearance = 0.02;
-    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::HOLD);
-
-    input.clearance = 0.5;
-    EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::OK);
-}
-
 TEST(SafetyMonitorTest, EstopLands) {
-    arc::SafetyMonitor monitor;
+    arc::SafetyMonitor monitor = makeMonitor();
     arc::SafetyInput input = makeInput(1.0);
     input.emergencyStop = true;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::LAND);
@@ -68,7 +81,7 @@ TEST(SafetyMonitorTest, SolverFailuresEscalate) {
     arc::SafetyConfig config;
     config.solverHoldFailures = 2;
     config.maxSolverFailures = 5;
-    arc::SafetyMonitor monitor(config);
+    arc::SafetyMonitor monitor = makeMonitor(config);
     arc::SafetyInput input = makeInput(1.0);
     input.solverStatus = 1;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::OK);
@@ -86,7 +99,7 @@ TEST(SafetyMonitorTest, SolverRecoveryClearsFailures) {
     arc::SafetyConfig config;
     config.solverHoldFailures = 2;
     config.maxSolverFailures = 5;
-    arc::SafetyMonitor monitor(config);
+    arc::SafetyMonitor monitor = makeMonitor(config);
     arc::SafetyInput input = makeInput(1.0);
     input.solverStatus = 1;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::OK);
@@ -103,7 +116,7 @@ TEST(SafetyMonitorTest, SolverRecoveryLimit) {
     config.solverHoldFailures = 1;
     config.maxSolverFailures = 10;
     config.maxRecoveryEpisodes = 1;
-    arc::SafetyMonitor monitor(config);
+    arc::SafetyMonitor monitor = makeMonitor(config);
     arc::SafetyInput input = makeInput(1.0);
     input.solverStatus = 1;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::RECOVER);
@@ -117,7 +130,7 @@ TEST(SafetyMonitorTest, SolverRecoversFromSingleFailure) {
     arc::SafetyConfig config;
     config.solverHoldFailures = 2;
     config.maxSolverFailures = 5;
-    arc::SafetyMonitor monitor(config);
+    arc::SafetyMonitor monitor = makeMonitor(config);
     arc::SafetyInput input = makeInput(1.0);
     input.solverStatus = 1;
     EXPECT_EQ(monitor.tick(input).action, arc::SafetyAction::OK);

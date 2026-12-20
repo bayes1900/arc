@@ -6,6 +6,7 @@
 #include <vector>
 #include <array>
 #include <queue>
+#include <deque>
 #include <cmath>
 #include <limits>
 #include <iostream>
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <mutex>
 #include <atomic>
+#include <type_traits>
 #include <Eigen/Eigen>
 #include <base/misc.h>
 

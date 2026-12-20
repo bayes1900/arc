@@ -1,9 +1,8 @@
 #pragma once
 
-#include <base/base.h>
-
 #include <vio/camera/traits.h>
 
+#include <base/iarc.h>
 #include <base/liegroup.h>
 
 namespace arc {
@@ -22,7 +21,7 @@ public:
     using Mat42 = Eigen::Matrix<Scalar, 4, 2>;
     using Mat4N = Eigen::Matrix<Scalar, 4, N>;
     DoubleSphereCamera() { param_.setZero(); }
-    explicit DoubleSphereCamera(const VecN& p) { param_ = p; }
+    DoubleSphereCamera(const VecN& p) { param_ = p; }
 
     template <class Scalar2>
     DoubleSphereCamera<Scalar2> cast() const {
@@ -37,8 +36,8 @@ public:
     bool project(
         const Eigen::MatrixBase<DerivedPoint3D>& p3d,
         Eigen::MatrixBase<DerivedPoint2D>& proj,
-        DerivedJ3D dProjDP3d = nullptr,
-        DerivedJparam dProjDParam = nullptr
+        DerivedJ3D dProjDP3d=nullptr,
+        DerivedJparam dProjDParam=nullptr
    ) const {
         checkProjectionDerivedTypes<DerivedPoint3D, DerivedPoint2D, DerivedJ3D, DerivedJparam, N>();
         const typename EvalOrReference<DerivedPoint3D>::Type p3dEval(p3d);
@@ -113,8 +112,8 @@ public:
     bool unproject(
         const Eigen::MatrixBase<DerivedPoint2D>& proj,
         Eigen::MatrixBase<DerivedPoint3D>& p3d,
-        DerivedJ2D dP3dDProj = nullptr,
-        DerivedJparam dP3dDParam = nullptr
+        DerivedJ2D dP3dDProj=nullptr,
+        DerivedJparam dP3dDParam=nullptr
    ) const {
         checkUnprojectionDerivedTypes<DerivedPoint2D, DerivedPoint3D, DerivedJ2D, DerivedJparam, N>();
         const typename EvalOrReference<DerivedPoint2D>::Type projEval(proj);

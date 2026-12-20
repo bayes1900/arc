@@ -67,7 +67,7 @@ class TrialRecorder(Node):
     }
     TERMINAL_STATES = (GraspState.STATE_DONE, GraspState.STATE_ABORT)
 
-    def __init__(self, nodeName, targetId, warmupSeconds, stableSpeed, stableDuration, minObjectRise, truthTopic):
+    def __init__(self, nodeName, targetId, warmupSeconds, stableSpeed, stableDuration, minObjectRise, truthTopic, aircraftType="quadrotor"):
         super().__init__(nodeName)
         self.targetId = int(targetId)
         self.warmupSeconds = float(warmupSeconds)
@@ -120,8 +120,10 @@ class TrialRecorder(Node):
         self.create_subscription(
             Odometry, truthTopic, self.onTruthOdom, 50)
         self.create_subscription(GraspState, "/grasp/state", self.onState, 10)
-        self.create_subscription(
-            UamCommand, "/control/uam_cmd", self.onCommand, 20)
+        if str(aircraftType) in (
+                "full_act", "fullact", "fullyact", "fully_act"):
+            self.create_subscription(
+                UamCommand, "/control/uam_cmd", self.onCommand, 20)
         self.create_subscription(
             Detection3DArray, "/tracking/output", self.onDetection, 20)
         self.create_subscription(
@@ -194,6 +196,7 @@ class TrialRecorder(Node):
         norm = math.sqrt(
             torque.x * torque.x + torque.y * torque.y + torque.z * torque.z)
         self.maxTorque = max(self.maxTorque, norm)
+
 
     def onTruthOdom(self, message):
         stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
@@ -530,7 +533,7 @@ class TrialRunner:
             "target_bridge:=true",
             "task_type:=" + self.config.task,
             "use_sim_time:=" + ("true" if self.config.useSimTime else "false"),
-            "command_source:=" + self.config.commandSource,
+            "aircraft_type:=" + self.config.aircraftType,
             "odom_source:=" + self.config.odomSource,
             "detection_delay:=%.3f" % self.config.detectionDelay,
             "publish_odom:=" + (
@@ -753,7 +756,8 @@ class TrialRunner:
             self.config.stableSpeed,
             self.config.stableDuration,
             self.config.minObjectRise,
-            "/odom_truth" if self.config.odomSource == "lio" else "/odom_world")
+            "/odom_truth" if self.config.odomSource == "lio" else "/odom_world",
+            self.config.aircraftType)
         try:
             self.start()
             reason = self.waitForFinish(recorder)
@@ -814,9 +818,7 @@ class RegressionConfig:
         self.usePx4 = bool(args.use_px4)
         self.px4Local = bool(args.px4_local)
         self.useSimTime = str(args.use_sim_time).lower() != "false"
-        self.commandSource = (
-            "wrench" if (self.usePx4 or self.px4Local or args.plant == "ambench")
-            else args.command_source)
+        self.aircraftType = str(args.aircraft_type)
         self.vehiclePath = Path(args.vehicle).resolve()
         self.plantBasePos = (
             [float(value) for value in args.plant_base_pos]
@@ -1111,7 +1113,7 @@ def parseArgs():
     parser.add_argument(
         "--config",
         default=None,
-        help="parameter file (default: grasp_ambench.yaml for --plant ambench, grasp.yaml otherwise)")
+        help="grasp config file (default: grasp_ambench.yaml for --plant ambench, grasp.yaml otherwise)")
     parser.add_argument(
         "--output-dir",
         default=str(REPO_ROOT / "sim" / "regression"))
@@ -1133,10 +1135,6 @@ def parseArgs():
     parser.add_argument(
         "--ld-preload", default="/usr/lib/x86_64-linux-gnu/libstdc++.so.6")
     parser.add_argument(
-        "--command-source",
-        choices=["attitude", "wrench"],
-        default="attitude")
-    parser.add_argument(
         "--use-px4",
         action="store_true",
         default=False,
@@ -1146,6 +1144,11 @@ def parseArgs():
         default="true",
         choices=["true", "false"],
         help="use the plant simulation clock for ROS time")
+    parser.add_argument(
+        "--aircraft-type",
+        choices=["quadrotor", "full_act"],
+        default="quadrotor",
+        help="aircraft control chain type")
     parser.add_argument(
         "--px4-local",
         action="store_true",

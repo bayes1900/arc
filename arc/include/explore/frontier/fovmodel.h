@@ -14,7 +14,7 @@ struct FovParams {
 
 class FovModel {
 public:
-    explicit FovModel(const FovParams& params = FovParams())
+    FovModel(const FovParams& params)
         : params_(params)
     {
         const double halfPi = 0.5 * __pi__;

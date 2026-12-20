@@ -1,7 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-
+#include <base/iarc.h>
 #include <sophus/se2.hpp>
 
 #include <vio/vioconfig.h>

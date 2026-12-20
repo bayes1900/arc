@@ -1,15 +1,12 @@
 #pragma once
 
-#include <pcl/point_types.h>
-
-#include <pcl/point_cloud.h>
-
-#include <base/ros.h>
-
 #include <base/iarc.h>
+#include <base/ros.h>
 #include <env/mapdef.h>
 #include <env/esdf.h>
 #include <env/raycaster.h>
+#include <pcl/point_types.h>
+#include <pcl/point_cloud.h>
 
 namespace arc {
 
@@ -17,6 +14,12 @@ class SdfMap {
 public:
     SdfMap(rclcpp::Node::SharedPtr node)
         : mp_(node)
+        , md_(mp_)
+        , rc_(mp_)
+        , esdf_(mp_, md_)
+    {}
+    SdfMap(const MapParams& params)
+        : mp_(params)
         , md_(mp_)
         , rc_(mp_)
         , esdf_(mp_, md_)
@@ -38,6 +41,30 @@ public:
         }
         esdf_.update();
         esdfNeedUpdate_ = false;
+    }
+    bool ready() const {
+        return initialized_ && !esdfNeedUpdate_;
+    }
+    bool sample(const Eigen::Vector3d& position, double band, Vec4d& linearization) const {
+        const double clippedBand = std::max(1e-3, band);
+        linearization = Vec4d(clippedBand, 0.0, 0.0, 0.0);
+        if (!ready() || !position.allFinite() || !mp_.isInMap(position)) {
+            return false;
+        }
+        Eigen::Vector3d gradient;
+        const double rawDistance = getDistWithGrad(position, gradient);
+        if (!std::isfinite(rawDistance) || !gradient.allFinite()) {
+            return false;
+        }
+        const double clipped = std::clamp(rawDistance, 0.0, clippedBand);
+        const double norm = gradient.norm();
+        if (norm > 1e-6) {
+            gradient /= norm;
+        } else {
+            gradient.setZero();
+        }
+        linearization = Vec4d(clipped, gradient.x(), gradient.y(), gradient.z());
+        return true;
     }
     double getDistWithGrad(const Eigen::Vector3d& pos, Eigen::Vector3d& grad) const {
         if (!mp_.isInMap(pos)) {

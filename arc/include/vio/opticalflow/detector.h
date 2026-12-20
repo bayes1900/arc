@@ -1,14 +1,11 @@
 #pragma once
 
-#include <algorithm>
-
-#include <Eigen/Dense>
+#include <base/iarc.h>
 #include <sophus/se3.hpp>
 
 #include <opencv2/features2d/features2d.hpp>
 #include <opencv2/imgproc/imgproc.hpp>
 
-#include <base/base.h>
 #include <vio/image/image.h>
 #include <vio/viodef.h>
 
@@ -27,9 +24,9 @@ const int EDGE_THRESHOLD = 19;
 inline void detectKeypoints(
     const Image<const uint16_t>& imgRaw,
     KeypointsData& kd,
-    int PATCH_SIZE = 32,
-    int numPointsCell = 1,
-    const std::vector<Eigen::Vector2d>& currentPoints = std::vector<Eigen::Vector2d>()
+    int PATCH_SIZE,
+    int numPointsCell,
+    const std::vector<Eigen::Vector2d>& currentPoints=std::vector<Eigen::Vector2d>()
 ) {
     kd.corners.clear();
     kd.cornerAngles.clear();

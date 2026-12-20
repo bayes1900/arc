@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <vio/viocalibbias.h>
 #include <vio/camera/base.h>
 

@@ -14,7 +14,6 @@ HORIZON = 0.2
 STAGE_COUNT = 20
 STAGE_TIME = HORIZON / STAGE_COUNT
 
-INERTIA = np.array([0.07511, 0.09237, 0.12653])
 
 
 def buildOcp():
@@ -24,7 +23,8 @@ def buildOcp():
     tauRotor = ca.MX.sym("tau_rotor", 3)
     tauArm = ca.MX.sym("tau_arm", 3)
     jointAcceleration = ca.MX.sym("joint_acceleration", 4)
-    parameter = ca.vertcat(tauRotor, tauArm, jointAcceleration)
+    inertiaParam = ca.MX.sym("inertia", 9)
+    parameter = ca.vertcat(tauRotor, tauArm, jointAcceleration, inertiaParam)
 
     omega = x[0:3]
     forceDisturbance = x[3:6]
@@ -32,12 +32,15 @@ def buildOcp():
     joint = x[9:13]
     jointVelocity = x[13:17]
 
-    inertiaTorque = ca.vertcat(
-        omega[1] * INERTIA[2] * omega[2] - omega[2] * INERTIA[1] * omega[1],
-        omega[2] * INERTIA[0] * omega[0] - omega[0] * INERTIA[2] * omega[2],
-        omega[0] * INERTIA[1] * omega[1] - omega[1] * INERTIA[0] * omega[0],
+    inertiaMatrix = ca.vertcat(
+        ca.horzcat(inertiaParam[0], inertiaParam[1], inertiaParam[2]),
+        ca.horzcat(inertiaParam[3], inertiaParam[4], inertiaParam[5]),
+        ca.horzcat(inertiaParam[6], inertiaParam[7], inertiaParam[8]),
     )
-    omegaDot = (tauRotor + tauArm + torqueDisturbance - inertiaTorque) / ca.DM(INERTIA)
+    omegaDot = ca.solve(
+        inertiaMatrix,
+        tauRotor + tauArm + torqueDisturbance - ca.cross(omega, inertiaMatrix @ omega),
+    )
 
     xDot = ca.vertcat(
         omegaDot,
@@ -103,8 +106,8 @@ def buildOcp():
     ocp.cost.yref = np.zeros(20)
     ocp.cost.yref_e = np.zeros(14)
 
-    ocp.dims.np = 10
-    ocp.parameter_values = np.zeros(10)
+    ocp.dims.np = 19
+    ocp.parameter_values = np.zeros(19)
 
     xMin = np.concatenate([
         np.full(3, -20.0), np.full(3, -100.0), np.full(3, -20.0),
@@ -147,7 +150,7 @@ def updateWrapperHash(outputDirectory):
     newHash = match.group(1)
     wrapperPath = os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "include", "grasp", "wrench", "mhewrenchestimator.h",
+        "include", "manipulation", "wrench", "mhe.h",
     )
     if not os.path.exists(wrapperPath):
         return

@@ -1,8 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-#include <Eigen/Dense>
-#include <Eigen/Sparse>
+#include <base/iarc.h>
 #include <vio/estimator/accumulator.h>
 #include <vio/estimator/landmarks.h>
 #include <vio/linearization/blockdiagonal.h>
@@ -35,7 +33,7 @@ public:
         const Calibration<double>& calib,
         const AbsOrderMap& aom,
         const Options& options,
-        const std::map<TimeCamId, size_t>* relOrder = nullptr
+        const std::map<TimeCamId, size_t>* relOrder=nullptr
     ) = 0;
     virtual double linearizeLandmark() = 0;
     virtual void performQR() = 0;

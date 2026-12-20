@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <base/manifold/math.h>
 #include <base/manifold/so3.h>
 #include <lio/state.h>
@@ -41,7 +41,7 @@ public:
         processMatrix1_ = std::move(matrix1);
         processMatrix2_ = std::move(matrix2);
     }
-    void initMeasurementModel(MeasurementModel model, int maxIterations, Scalar limit = Scalar(0.001)) {
+    void initMeasurementModel(MeasurementModel model, int maxIterations, Scalar limit=Scalar(0.001)) {
         measurementModel_ = std::move(model);
         maxIterations_ = maxIterations;
         limits_.fill(limit);

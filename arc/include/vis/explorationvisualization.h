@@ -13,7 +13,7 @@ namespace arc {
 
 class ExplorationVisualization {
 public:
-    explicit ExplorationVisualization(rclcpp::Node::SharedPtr node)
+    ExplorationVisualization(rclcpp::Node::SharedPtr node)
         : vis_(std::move(node))
     {}
     void drawFrontiers(const std::vector<Frontier>& frontiers) {

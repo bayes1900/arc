@@ -1,8 +1,7 @@
 #pragma once
 
+#include <base/iarc.h>
 #include <diagnostics/collector.h>
-
-#include <chrono>
 
 namespace arc {
 
@@ -40,6 +39,5 @@ private:
     DiagStage stage_;
     std::chrono::steady_clock::time_point start_;
 };
-
 
 } // arc

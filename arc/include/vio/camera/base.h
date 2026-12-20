@@ -59,7 +59,7 @@ public:
     }
 
     template <typename DerivedJ3DPtr = std::nullptr_t>
-    bool project(const Vec4& p3d, Vec2& proj, DerivedJ3DPtr dProjDP3d = nullptr) const {
+    bool project(const Vec4& p3d, Vec2& proj, DerivedJ3DPtr dProjDP3d=nullptr) const {
         if constexpr (!std::is_same_v<DerivedJ3DPtr, std::nullptr_t>) {
             static_assert(std::is_pointer_v<DerivedJ3DPtr>);
             using DerivedJ3D = typename std::remove_pointer<DerivedJ3DPtr>::type;
@@ -72,7 +72,7 @@ public:
     }
 
     template <typename DerivedJ2DPtr = std::nullptr_t>
-    bool unproject(const Vec2& proj, Vec4& p3d, DerivedJ2DPtr dP3dDProj = nullptr) const {
+    bool unproject(const Vec2& proj, Vec4& p3d, DerivedJ2DPtr dP3dDProj=nullptr) const {
         if constexpr (!std::is_same_v<DerivedJ2DPtr, std::nullptr_t>) {
             static_assert(std::is_pointer_v<DerivedJ2DPtr>);
             using DerivedJ2D = typename std::remove_pointer<DerivedJ2DPtr>::type;
@@ -85,7 +85,7 @@ public:
     }
 
     template <typename DerivedJ3DPtr = std::nullptr_t>
-    bool project(const Vec3& p3d, Vec2& proj, DerivedJ3DPtr dProjDP3d = nullptr) const {
+    bool project(const Vec3& p3d, Vec2& proj, DerivedJ3DPtr dProjDP3d=nullptr) const {
         if constexpr (!std::is_same_v<DerivedJ3DPtr, std::nullptr_t>) {
             static_assert(std::is_pointer_v<DerivedJ3DPtr>);
             using DerivedJ3D = typename std::remove_pointer<DerivedJ3DPtr>::type;
@@ -98,7 +98,7 @@ public:
     }
 
     template <typename DerivedJ2DPtr = std::nullptr_t>
-    bool unproject(const Vec2& proj, Vec3& p3d, DerivedJ2DPtr dP3dDProj = nullptr) const {
+    bool unproject(const Vec2& proj, Vec3& p3d, DerivedJ2DPtr dP3dDProj=nullptr) const {
         if constexpr (!std::is_same_v<DerivedJ2DPtr, std::nullptr_t>) {
             static_assert(std::is_pointer_v<DerivedJ2DPtr>);
             using DerivedJ2D = typename std::remove_pointer<DerivedJ2DPtr>::type;

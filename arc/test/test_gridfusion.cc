@@ -1,8 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <memory>
-
 #include <base/iarc.h>
 #include <env/multimapmanager.h>
 #include <env/sdfmap.h>

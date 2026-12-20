@@ -65,7 +65,7 @@ def encodeState(
     return json.dumps(state).encode("utf-8")
 
 
-def encodeCommand(force, torque, joint, gripper, mode, seq=0):
+def encodeCommand(force, torque, joint, gripper, seq=0):
     return json.dumps({
         "type": "command",
         "seq": int(seq),
@@ -74,21 +74,6 @@ def encodeCommand(force, torque, joint, gripper, mode, seq=0):
         "torque": [float(v) for v in torque],
         "joint": [float(v) for v in joint],
         "gripper": float(gripper),
-        "mode": int(mode),
-    }).encode("utf-8")
-
-
-def encodeAttitudeCommand(orientation, torque, thrust, joint, gripper, mode, seq=0):
-    return json.dumps({
-        "type": "command",
-        "seq": int(seq),
-        "kind": "attitude",
-        "orientation": [float(v) for v in orientation],
-        "torque": [float(v) for v in torque],
-        "thrust": float(thrust),
-        "joint": [float(v) for v in joint],
-        "gripper": float(gripper),
-        "mode": int(mode),
     }).encode("utf-8")
 
 
@@ -174,15 +159,9 @@ class UdpCommandSender:
         self.address = (host, port)
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    def send(self, force, torque, joint, gripper, mode=0, seq=0):
+    def send(self, force, torque, joint, gripper, seq=0):
         self.socket.sendto(
-            encodeCommand(force, torque, joint, gripper, mode, seq),
-            self.address,
-        )
-
-    def sendAttitude(self, orientation, torque, thrust, joint, gripper, mode=1, seq=0):
-        self.socket.sendto(
-            encodeAttitudeCommand(orientation, torque, thrust, joint, gripper, mode, seq),
+            encodeCommand(force, torque, joint, gripper, seq),
             self.address,
         )
 

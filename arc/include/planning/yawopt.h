@@ -40,7 +40,7 @@ struct YawOptResult {
 
 class YawOptimizer {
 public:
-    explicit YawOptimizer(const YawOptParams& params=YawOptParams())
+    YawOptimizer(const YawOptParams& params)
         : params_(params)
     {}
 

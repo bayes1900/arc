@@ -9,7 +9,7 @@ namespace arc {
 
 class FrontierCost {
 public:
-    explicit FrontierCost(ViewNodeContext& viewNode)
+    FrontierCost(ViewNodeContext& viewNode)
         : viewNode_(viewNode)
     {}
     void refresh(std::vector<Frontier>& frontiers, const std::vector<int>& removedFrontierIndices) {

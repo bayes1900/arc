@@ -1,8 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <memory>
-
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 
@@ -67,7 +64,7 @@ protected:
         params.chunkSize = 4;
         manager = std::make_unique<arc::MultiMapManager>(*map, params);
     }
-    std::vector<size_t> makeAdrs(int count, int startX = 5, int startY = 5, int startZ = 2) {
+    std::vector<size_t> makeAdrs(int count, int startX=5, int startY=5, int startZ=2) {
         const auto& mp = mapA_->params();
         std::vector<size_t> adrs;
         adrs.reserve(static_cast<size_t>(count));

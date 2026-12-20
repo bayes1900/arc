@@ -17,7 +17,7 @@ public:
         YAW = 3,
         VIEWPOINT = 4
     };
-    explicit PlanningVisualization(rclcpp::Node::SharedPtr node)
+    PlanningVisualization(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         pubs_.push_back(node_->create_publisher<visualization_msgs::msg::Marker>(
@@ -210,7 +210,7 @@ public:
         marker.action = visualization_msgs::msg::Marker::ADD;
         publishMarker(marker, pubId);
     }
-    static Eigen::Vector4d getColor(double h, double alpha = 1.0) {
+    static Eigen::Vector4d getColor(double h, double alpha=1.0) {
         double h1 = h;
         if (h1 < 0.0 || h1 > 1.0) {
             h1 = 0.0;

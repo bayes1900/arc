@@ -1,11 +1,7 @@
+#include <base/iarc.h>
 #include <gtest/gtest.h>
 
 #include <lio/lio.h>
-
-#include <chrono>
-#include <cmath>
-#include <thread>
-#include <vector>
 
 namespace {
 
@@ -286,7 +282,7 @@ TEST(LioMap, BuildAndSearch) {
 TEST(LioEstimator, SyntheticRoom) {
     const std::vector<Eigen::Vector3d> world = makeRoom();
     arc::LioConfig config = simConfig();
-    arc::LioPipeline pipeline(config);
+    arc::LioPipeline pipeline(config, true);
     pipeline.start();
 
     const double imuStep = 0.005;

@@ -10,8 +10,8 @@ inline Sophus::SE3d computeRelPose(
     const Sophus::SE3d& T_i_c_h,
     const Sophus::SE3d& T_w_i_t,
     const Sophus::SE3d& T_i_c_t,
-    Sophus::Matrix6d* dRelDH = nullptr,
-    Sophus::Matrix6d* dRelDT = nullptr
+    Sophus::Matrix6d* dRelDH=nullptr,
+    Sophus::Matrix6d* dRelDT=nullptr
 ) {
     Sophus::SE3d tmp2 = (T_i_c_t).inverse();
     Sophus::SE3d T_t_i_h_i;
@@ -45,9 +45,9 @@ inline bool linearizePoint(
     const Eigen::Matrix4d& T_t_h,
     const CamT& cam,
     Eigen::Vector2d& res,
-    Eigen::Matrix<double, 2, 6>* dResDXi = nullptr,
-    Eigen::Matrix<double, 2, 3>* dResDP = nullptr,
-    Eigen::Vector4d* proj = nullptr
+    Eigen::Matrix<double, 2, 6>* dResDXi=nullptr,
+    Eigen::Matrix<double, 2, 3>* dResDP=nullptr,
+    Eigen::Vector4d* proj=nullptr
 ) {
     Eigen::Matrix<double, 4, 2> Jup;
     Eigen::Vector4d pH3d;

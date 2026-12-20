@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Eigen/Core>
+#include <base/iarc.h>
 
 namespace arc {
 namespace manifold {
@@ -27,13 +27,13 @@ public:
     ManifoldVector(const Eigen::MatrixBase<Derived>& value)
         : Base(value)
     {}
-    void boxPlus(const Eigen::Matrix<Scalar, D, 1>& delta, Scalar scale = Scalar(1)) {
+    void boxPlus(const Eigen::Matrix<Scalar, D, 1>& delta, Scalar scale=Scalar(1)) {
         *this += scale * delta;
     }
     void boxMinus(Eigen::Matrix<Scalar, D, 1>& result, const ManifoldVector& other) const {
         result = *this - other;
     }
-    void oPlus(const Eigen::Matrix<Scalar, D, 1>& delta, Scalar scale = Scalar(1)) {
+    void oPlus(const Eigen::Matrix<Scalar, D, 1>& delta, Scalar scale=Scalar(1)) {
         *this += scale * delta;
     }
 };

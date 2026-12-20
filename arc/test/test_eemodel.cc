@@ -1,19 +1,23 @@
+#include <base/iarc.h>
 #include <gtest/gtest.h>
 
-#include <manipulation/kinematics/kinematics.h>
+#include <manipulation/core/robotmodel.h>
 
-#include <cmath>
+#include "test_urdf.h"
 
 namespace {
 
 class EeModelTest : public ::testing::Test {
 protected:
-    arc::UamKinematics model_;
+    EeModelTest()
+        : model_(arc_test::urdfPath())
+    {}
+    arc::RobotModel model_;
 };
 
 TEST_F(EeModelTest, ZeroJointPoseMatchesUrdf) {
     arc::UamState state;
-    const arc::EeState ee = model_.forwardKinematics(state, false);
+    const arc::Pose ee = model_.forwardKinematics(state, false);
 
     EXPECT_NEAR(ee.position.x(), 0.27660172, 1e-6);
     EXPECT_NEAR(ee.position.y(), -0.0111, 1e-6);
@@ -27,7 +31,7 @@ TEST_F(EeModelTest, ZeroJointPoseMatchesUrdf) {
 TEST_F(EeModelTest, RandomJointPoseMatchesUrdf) {
     arc::UamState state;
     state.jointPosition = arc::Vec4d(0.2, -0.3, 0.4, -0.5);
-    const arc::EeState ee = model_.forwardKinematics(state, false);
+    const arc::Pose ee = model_.forwardKinematics(state, false);
 
     EXPECT_NEAR(ee.position.x(), 0.29447501, 1e-6);
     EXPECT_NEAR(ee.position.y(), 0.0279743, 1e-6);
@@ -54,8 +58,8 @@ TEST_F(EeModelTest, JacobianMatchesNumerical) {
         plus.jointPosition[i] += epsilon;
         minus.jointPosition[i] -= epsilon;
 
-        const arc::EeState eePlus = model_.forwardKinematics(plus, false);
-        const arc::EeState eeMinus = model_.forwardKinematics(minus, false);
+        const arc::Pose eePlus = model_.forwardKinematics(plus, false);
+        const arc::Pose eeMinus = model_.forwardKinematics(minus, false);
         const arc::Vec3d linear = (eePlus.position - eeMinus.position) / (2.0 * epsilon);
         const arc::Vec3d angular = arc::misc::rotationError(
             eePlus.orientation.toRotationMatrix(),
@@ -73,10 +77,10 @@ TEST_F(EeModelTest, JacobianMatchesNumerical) {
 
 TEST_F(EeModelTest, ToolPoseOffsetsEe) {
     arc::UamState state;
-    const arc::EeState ee = model_.forwardKinematics(state, false);
-    const arc::EeState tool = model_.forwardKinematics(state, true);
+    const arc::Pose ee = model_.forwardKinematics(state, false);
+    const arc::Pose tool = model_.forwardKinematics(state, true);
 
-    EXPECT_NEAR((tool.position - ee.position).norm(), model_.params().toolOffset.norm(), 1e-9);
+    EXPECT_NEAR((tool.position - ee.position).norm(), model_.eeToTool().translation().norm(), 1e-9);
     EXPECT_GT(std::abs(tool.orientation.dot(ee.orientation)), 1.0 - 1e-9);
 }
 

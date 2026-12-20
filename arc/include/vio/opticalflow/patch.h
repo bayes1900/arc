@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Eigen/Dense>
+#include <base/iarc.h>
 #include <sophus/se2.hpp>
 
 #include <vio/image/image.h>
@@ -26,7 +26,7 @@ struct OpticalFlowPatch : public OpticalFlowTypes {
 
     template <typename ImgT>
     static void setData(
-        const ImgT& img, const Vector2& pos, Scalar& mean, VectorP& data, const Sophus::SE2<Scalar>* se2 = nullptr) {
+        const ImgT& img, const Vector2& pos, Scalar& mean, VectorP& data, const Sophus::SE2<Scalar>* se2=nullptr) {
         int numValidPoints = 0;
         Scalar sum = 0;
         for (int i = 0; i < PATTERN_SIZE; ++ i) {

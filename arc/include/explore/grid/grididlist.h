@@ -2,10 +2,6 @@
 
 #include <base/iarc.h>
 
-#include <algorithm>
-#include <unordered_set>
-#include <vector>
-
 namespace arc {
 
 class GridIdList {

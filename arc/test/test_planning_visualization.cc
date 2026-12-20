@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
-
 #include <base/iarc.h>
 #include <vis/planningvisualization.h>
 

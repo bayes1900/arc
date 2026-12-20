@@ -18,7 +18,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'config',
             default_value=defaultConfig,
-            description='Grasp node parameter file'
+            description='Grasp node nested YAML config file'
         ),
         DeclareLaunchArgument(
             'use_sim_time',
@@ -30,7 +30,8 @@ def generate_launch_description():
             executable='grasp_node',
             name='grasp_node',
             output='screen',
-            parameters=[configFile, {
+            parameters=[{
+                'config_file': ParameterValue(configFile, value_type=str),
                 'use_sim_time': ParameterValue(useSimTime, value_type=bool),
             }],
         ),

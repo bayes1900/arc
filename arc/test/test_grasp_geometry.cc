@@ -2,8 +2,6 @@
 
 #include <base/iarc.h>
 
-#include <cmath>
-
 namespace {
 
 TEST(GraspGeometryTest, RpyCompositionMatchesEigen) {

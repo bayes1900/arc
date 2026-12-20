@@ -1,7 +1,6 @@
 #pragma once
 
 #include <base/ros.h>
-
 #include <base/iarc.h>
 #include <env/sdfmap.h>
 #include <fastplanner/fastplanneroptions.h>
@@ -103,7 +102,6 @@ public:
         BSpline initialTrajectory(bsplineOptions_);
         initialTrajectory.setUniformBSpline(controlPoints, 3, interval);
 
-
         std::vector<Eigen::Vector3d> startState;
         std::vector<Eigen::Vector3d> endState;
         initialTrajectory.getBoundaryStates(2, startState, endState);
@@ -181,7 +179,6 @@ public:
         BSpline initialTrajectory(bsplineOptions_);
         initialTrajectory.setUniformBSpline(controlPoints, 3, interval);
 
-
         std::vector<Eigen::Vector3d> startState;
         std::vector<Eigen::Vector3d> endState;
         initialTrajectory.getBoundaryStates(2, startState, endState);
@@ -212,7 +209,7 @@ public:
         const Eigen::Vector3d& startYaw,
         double endYaw,
         bool lookForward,
-        double relaxTime = -1.0
+        double relaxTime=-1.0
     ) {
         PlannerResult result;
         if (!localTrajectory_.position.valid() || localTrajectory_.duration <= 1e-6) {

@@ -1,7 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-
+#include <base/iarc.h>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 
@@ -150,14 +149,14 @@ public:
         const RelLinData& rld,
         const VecXd& inc,
         LandmarkDatabase& lmdb,
-        double* lDiff = nullptr
+        double* lDiff=nullptr
    );
     static void updatePointsAbs(
         const AbsOrderMap& aom,
         const AbsLinData& ald,
         const VecXd& inc,
         LandmarkDatabase& lmdb,
-        double* lDiff = nullptr
+        double* lDiff=nullptr
    );
     static Eigen::VectorXd checkNullspace(
         const MatXd& H,
@@ -165,9 +164,9 @@ public:
         const AbsOrderMap& margOrder,
         const std::map<int64_t, PoseVelBiasStateWithLin>& frameStates,
         const std::map<int64_t, PoseStateWithLin>& framePoses,
-        bool verbose = true
+        bool verbose=true
    );
-    static Eigen::VectorXd checkEigenvalues(const MatXd& H, bool verbose = true);
+    static Eigen::VectorXd checkEigenvalues(const MatXd& H, bool verbose=true);
     static void computeImuError(
         const AbsOrderMap& aom,
         double& imuError,

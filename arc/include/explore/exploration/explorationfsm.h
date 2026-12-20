@@ -31,7 +31,7 @@ public:
     ExplorationFsm(
         ExplorationManager& manager,
         ExplorationFsmParams params,
-        DiagnosticsRecorder* diagnostics = nullptr
+        DiagnosticsRecorder* diagnostics
     )
         : manager_(manager)
         , params_(params)
@@ -41,8 +41,8 @@ public:
     void tick(
         double now,
         const OdomState& odom,
-        const OdomState* planningStart = nullptr,
-        bool updateFrontier = true
+        const OdomState* planningStart=nullptr,
+        bool updateFrontier=true
     ) {
         const ExplorationState previousState = state_;
         switch (state_) {
@@ -151,7 +151,7 @@ public:
         trigger_ = true;
         triggerReason_ = reason;
     }
-    void onTrajectoryPublished(double startTime = -1.0) {
+    void onTrajectoryPublished(double startTime) {
         trajectoryStartTime_ = startTime;
         trajectoryPublished_ = true;
     }

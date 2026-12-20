@@ -12,4 +12,9 @@ struct OdomState {
     Eigen::Vector3d yaw{Eigen::Vector3d::Zero()};
 };
 
+struct Pose {
+    Vec3d position{Vec3d::Zero()};
+    Eigen::Quaterniond orientation{1.0, 0.0, 0.0, 0.0};
+};
+
 } // arc

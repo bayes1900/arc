@@ -29,8 +29,8 @@ public:
         TspSolver& tspSolver,
         FastPlanner& planner,
         const ExplorationParams& params,
-        const AstarOptions& astarOptions = {},
-        DiagnosticsRecorder* diagnostics = nullptr
+        const AstarOptions& astarOptions,
+        DiagnosticsRecorder* diagnostics
     )
         : node_(std::move(node))
         , map_(map)

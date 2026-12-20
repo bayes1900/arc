@@ -103,7 +103,7 @@ protected:
 };
 
 TEST_F(UniformGridTest, LayoutAndResolution) {
-    arc::UniformGrid coarse(*map_, gridParams(), 1);
+    arc::UniformGrid coarse(*map_, gridParams(), 1, nullptr);
     coarse.initializeGrids();
     coarse.updateBaseCoor();
 
@@ -114,7 +114,7 @@ TEST_F(UniformGridTest, LayoutAndResolution) {
     EXPECT_NEAR(arc::UniformGridTestPeer::resolution(coarse)[1], 3.0, 1e-9);
     EXPECT_NEAR(arc::UniformGridTestPeer::resolution(coarse)[2], 2.0, 1e-9);
 
-    arc::UniformGrid fine(*map_, gridParams(), 2);
+    arc::UniformGrid fine(*map_, gridParams(), 2, nullptr);
     fine.initializeGrids();
     fine.updateBaseCoor();
 
@@ -143,7 +143,7 @@ TEST_F(UniformGridTest, LayoutAndResolution) {
 }
 
 TEST_F(UniformGridTest, UnknownStatisticsAndCenter) {
-    arc::UniformGrid coarse(*map_, gridParams(), 1);
+    arc::UniformGrid coarse(*map_, gridParams(), 1, nullptr);
     coarse.initializeGrids();
     coarse.updateBaseCoor();
     arc::UniformGridTestPeer::updateGridInfo(coarse, Eigen::Vector3i(0, 0, 0));
@@ -157,7 +157,7 @@ TEST_F(UniformGridTest, UnknownStatisticsAndCenter) {
     EXPECT_TRUE(grid.isRelevantNow);
     EXPECT_FALSE(grid.shouldPartition);
 
-    arc::UniformGrid fine(*map_, gridParams(), 2);
+    arc::UniformGrid fine(*map_, gridParams(), 2, nullptr);
     fine.initializeGrids();
     fine.updateBaseCoor();
     arc::UniformGridTestPeer::updateGridInfo(fine, Eigen::Vector3i(0, 0, 0));
@@ -167,7 +167,7 @@ TEST_F(UniformGridTest, UnknownStatisticsAndCenter) {
 }
 
 TEST_F(UniformGridTest, FreeVoxelsTriggerDivision) {
-    arc::UniformGrid coarse(*map_, gridParams(), 1);
+    arc::UniformGrid coarse(*map_, gridParams(), 1, nullptr);
     coarse.initializeGrids();
     coarse.updateBaseCoor();
     fillLogitBox(Eigen::Vector3d(0.1, 0.1, -0.4), Eigen::Vector3d(1.4, 2.9, 1.4), 0.0);
@@ -180,10 +180,10 @@ TEST_F(UniformGridTest, FreeVoxelsTriggerDivision) {
 }
 
 TEST_F(UniformGridTest, InputFrontiersMapsToGrid) {
-    arc::UniformGrid coarse(*map_, gridParams(), 1);
+    arc::UniformGrid coarse(*map_, gridParams(), 1, nullptr);
     coarse.initializeGrids();
     coarse.updateBaseCoor();
-    arc::UniformGrid fine(*map_, gridParams(), 2);
+    arc::UniformGrid fine(*map_, gridParams(), 2, nullptr);
     fine.initializeGrids();
     fine.updateBaseCoor();
 
@@ -208,7 +208,7 @@ TEST_F(UniformGridTest, InputFrontiersMapsToGrid) {
 }
 
 TEST_F(UniformGridTest, UpdateRemovesDividedGrid) {
-    arc::UniformGrid coarse(*map_, gridParams(), 1);
+    arc::UniformGrid coarse(*map_, gridParams(), 1, nullptr);
     coarse.initializeGrids();
     coarse.updateBaseCoor();
     arc::UniformGridTestPeer::setInitialized(coarse, true);

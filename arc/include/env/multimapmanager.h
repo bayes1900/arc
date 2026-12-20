@@ -197,7 +197,7 @@ public:
     void getChunkBoxes(
         std::vector<Eigen::Vector3d>& mins,
         std::vector<Eigen::Vector3d>& maxs,
-        bool reset = true
+        bool reset
     ) {
         for (ChunksBox& box : chunkBoxes_) {
             if (!box.valid) {

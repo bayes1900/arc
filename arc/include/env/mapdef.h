@@ -1,7 +1,6 @@
 #pragma once
 
 #include <base/ros.h>
-
 #include <base/iarc.h>
 
 namespace arc {
@@ -20,32 +19,38 @@ struct VoxelInflateOccupancyCode {
 };
 
 struct MapParams {
-    Eigen::Vector3d origin;
-    Eigen::Vector3d endpoint;
-    Eigen::Vector3d size;
-    Eigen::Vector3d boxMin;
-    Eigen::Vector3d boxMax;
-    Eigen::Vector3i voxelShape;
-    double resolution;
-    double resolutionInv;
-    double inflation;
-    double maxRayLength;
-    double phit;
-    double pmiss;
-    double pmin;
-    double pmax;
-    double pocc;
-    double lhit;
-    double lmiss;
-    double lmin;
-    double lmax;
-    double locc;
+    Eigen::Vector3d origin{-5.0, -5.0, -1.0};
+    Eigen::Vector3d endpoint{5.0, 5.0, 2.5};
+    Eigen::Vector3d size{10.0, 10.0, 3.5};
+    Eigen::Vector3d boxMin{-5.0, -5.0, -1.0};
+    Eigen::Vector3d boxMax{5.0, 5.0, 2.5};
+    Eigen::Vector3i voxelShape{Eigen::Vector3i::Zero()};
+    double resolution{0.15};
+    double resolutionInv{0.0};
+    double inflation{0.0};
+    double maxRayLength{3.5};
+    double phit{0.7};
+    double pmiss{0.3};
+    double pmin{0.12};
+    double pmax{0.9};
+    double pocc{0.8};
+    double lhit{0.0};
+    double lmiss{0.0};
+    double lmin{0.0};
+    double lmax{0.0};
+    double locc{0.0};
 
+    MapParams() {
+        updateDerived();
+    }
     MapParams(rclcpp::Node::SharedPtr node) {
-        double xlen = node->declare_parameter<double>("sdfmap.xlen");
-        double ylen = node->declare_parameter<double>("sdfmap.ylen");
-        double zlen = node->declare_parameter<double>("sdfmap.zlen");
-        double groundHeight = node->declare_parameter<double>("sdfmap.groundHeight", -0.5);
+        const double xlen = node->declare_parameter<double>("sdfmap.xlen");
+        const double ylen = node->declare_parameter<double>("sdfmap.ylen");
+        const double zlen = node->declare_parameter<double>("sdfmap.zlen");
+        const double groundHeight = node->declare_parameter<double>("sdfmap.groundHeight", -0.5);
+        size << xlen, ylen, zlen;
+        origin << -xlen / 2.0, -ylen / 2.0, groundHeight;
+        endpoint = origin + size;
         resolution = node->declare_parameter<double>("sdfmap.resolution");
         inflation = node->declare_parameter<double>("sdfmap.inflation");
         maxRayLength = node->declare_parameter<double>("sdfmap.maxRayLength");
@@ -54,18 +59,20 @@ struct MapParams {
         pmin = node->declare_parameter<double>("sdfmap.pmin");
         pmax = node->declare_parameter<double>("sdfmap.pmax");
         pocc = node->declare_parameter<double>("sdfmap.pocc");
-
-        size << xlen, ylen, zlen;
-        origin << -xlen / 2.0, -ylen / 2.0, groundHeight;
+        boxMin = Vec3d(
+            node->declare_parameter<double>("sdfmap.boxMinX", origin(0)),
+            node->declare_parameter<double>("sdfmap.boxMinY", origin(1)),
+            node->declare_parameter<double>("sdfmap.boxMinZ", origin(2))
+        );
+        boxMax = Vec3d(
+            node->declare_parameter<double>("sdfmap.boxMaxX", endpoint(0)),
+            node->declare_parameter<double>("sdfmap.boxMaxY", endpoint(1)),
+            node->declare_parameter<double>("sdfmap.boxMaxZ", endpoint(2))
+        );
+        updateDerived();
+    }
+    void updateDerived() {
         endpoint = origin + size;
-        const double boxMinX = node->declare_parameter<double>("sdfmap.boxMinX", origin(0));
-        const double boxMinY = node->declare_parameter<double>("sdfmap.boxMinY", origin(1));
-        const double boxMinZ = node->declare_parameter<double>("sdfmap.boxMinZ", origin(2));
-        const double boxMaxX = node->declare_parameter<double>("sdfmap.boxMaxX", endpoint(0));
-        const double boxMaxY = node->declare_parameter<double>("sdfmap.boxMaxY", endpoint(1));
-        const double boxMaxZ = node->declare_parameter<double>("sdfmap.boxMaxZ", endpoint(2));
-        boxMin << boxMinX, boxMinY, boxMinZ;
-        boxMax << boxMaxX, boxMaxY, boxMaxZ;
         boxMin = boxMin.cwiseMax(origin);
         boxMax = boxMax.cwiseMin(endpoint);
         if ((boxMax.array() <= boxMin.array()).any()) {

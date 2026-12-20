@@ -39,6 +39,8 @@ class GraspProbe(Node):
         self.restartDelay = self.declare_parameter(
             "restart_delay", 2.0).value
         self.homeDelay = self.declare_parameter("home_delay", 0.5).value
+        self.aircraftType = str(
+            self.declare_parameter("aircraft_type", "quadrotor").value)
 
         self.latestEe = None
         self.baseX = None
@@ -61,7 +63,8 @@ class GraspProbe(Node):
 
         self.create_subscription(PoseStamped, "/grasp/ee_pose", self.onEe, 10)
         self.create_subscription(Odometry, "/odom_world", self.onOdom, 20)
-        self.create_subscription(UamCommand, "/control/uam_cmd", self.onCommand, 20)
+        self.create_subscription(
+            UamCommand, "/control/uam_cmd", self.onCommand, 20)
         self.create_subscription(GraspState, "/grasp/state", self.onState, 10)
         self.targetPublisher = self.create_publisher(
             TargetPose, "/perception/object_pose", 10)

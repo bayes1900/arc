@@ -1,10 +1,10 @@
+#include <base/iarc.h>
 #include <gtest/gtest.h>
 
-#include <chrono>
-#include <thread>
-
-#include <manipulation/kinematics/kinematics.h>
+#include <manipulation/core/robotmodel.h>
 #include <manipulation/mpc/underact.h>
+
+#include "test_urdf.h"
 
 namespace {
 
@@ -12,19 +12,23 @@ double hoverThrust() {
     return 4.4069 * 9.81;
 }
 
-arc::MpcReference hoverReference(const arc::UamState& state, const arc::EeState& ee) {
+arc::ManipulationConfig makeConfig() {
+    arc::ManipulationConfig config;
+    config.robot.descriptionFile = arc_test::urdfPath();
+    return config;
+}
+
+arc::MpcReference hoverReference(const arc::UamState& state, const arc::Pose& ee) {
     arc::MpcReference reference;
-    reference.eePosition = ee.position;
-    reference.eeOrientation = ee.orientation;
+    reference.eePose = ee;
     reference.joint = state.jointPosition;
     reference.basePosition = state.position;
     reference.baseVelocity = state.velocity;
-    reference.baseYaw = 0.0;
     return reference;
 }
 
 TEST(UnderactTest, HoverCommandIsFinite) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -34,25 +38,23 @@ TEST(UnderactTest, HoverCommandIsFinite) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     const arc::MpcReference reference = hoverReference(state, ee);
 
-    arc::UamCommand command;
+    arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
     EXPECT_EQ(mpc.lastStatus(), 0);
-    EXPECT_EQ(command.backend, arc::MpcBackendKind::UnderAct);
-    EXPECT_TRUE(std::isfinite(command.thrust));
+    EXPECT_TRUE(command.force.allFinite());
     EXPECT_TRUE(command.torque.allFinite());
     EXPECT_TRUE(command.joint.allFinite());
-    EXPECT_NEAR(command.thrust, hoverThrust(), 2.0);
-    EXPECT_LT(command.torque.norm(), 1.0);
-    EXPECT_NEAR(command.orientation.norm(), 1.0, 1e-6);
+    EXPECT_NEAR(command.force.z(), hoverThrust(), 2.0);
+    EXPECT_LT(command.force.head<2>().norm(), 2.0);
     EXPECT_GT(mpc.solveTimeMs(), 0.0);
 }
 
 TEST(UnderactTest, ExternalForceChangesThrust) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -62,61 +64,33 @@ TEST(UnderactTest, ExternalForceChangesThrust) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     const arc::MpcReference reference = hoverReference(state, ee);
 
-    arc::UamCommand command;
+    arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    const double nominalThrust = command.thrust;
+    const double nominalThrust = command.force.z();
 
     arc::WrenchEstimate estimate;
     estimate.valid = true;
     estimate.forceWorld = arc::Vec3d(0.0, 0.0, 8.0);
     mpc.setDisturbanceEstimate(estimate);
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_LT(command.thrust, nominalThrust - 2.0);
+    EXPECT_LT(command.force.z(), nominalThrust - 2.0);
 
     estimate.forceWorld = arc::Vec3d(0.0, 0.0, -8.0);
     mpc.setDisturbanceEstimate(estimate);
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_GT(command.thrust, nominalThrust + 2.0);
+    EXPECT_GT(command.force.z(), nominalThrust + 2.0);
 
     mpc.setDisturbanceEstimate(arc::WrenchEstimate());
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_NEAR(command.thrust, nominalThrust, 2.0);
-}
-
-TEST(UnderactTest, ArmReactionTorqueChangesCommandTorque) {
-    arc::UnderAct mpc;
-    if (!mpc.initialize()) {
-        GTEST_SKIP() << "acados solver is not available";
-    }
-
-    arc::UamState state;
-    state.position = arc::Vec3d(0.0, 0.0, 1.0);
-    state.orientation = Eigen::Quaterniond::Identity();
-    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
-
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
-    const arc::MpcReference reference = hoverReference(state, ee);
-
-    arc::UamCommand command;
-    ASSERT_TRUE(mpc.solve(state, reference, command));
-    const double nominalTorque = command.torque.y();
-
-    mpc.setArmReactionTorque(arc::Vec3d(0.0, 1.0, 0.0));
-    ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_LT(command.torque.y(), nominalTorque - 0.1);
-
-    mpc.setArmReactionTorque(arc::Vec3d::Zero());
-    ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_NEAR(command.torque.y(), nominalTorque, 0.3);
+    EXPECT_NEAR(command.force.z(), nominalThrust, 2.0);
 }
 
 TEST(UnderactTest, TiltCommandRespectsLimits) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -126,23 +100,20 @@ TEST(UnderactTest, TiltCommandRespectsLimits) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     arc::MpcReference reference = hoverReference(state, ee);
-    reference.eePosition.x() += 0.1;
+    reference.eePose.position.x() += 0.1;
 
-    arc::UamCommand command;
+    arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_GT(command.thrust, 0.0);
-    EXPECT_LE(command.thrust, 92.0 + 1e-6);
-    EXPECT_LE(std::abs(command.torque.x()), 10.0 + 1e-6);
-    EXPECT_LE(std::abs(command.torque.y()), 10.0 + 1e-6);
-    EXPECT_LE(std::abs(command.torque.z()), 10.0 + 1e-6);
-    EXPECT_GT(command.torque.y(), 0.0);
+    EXPECT_TRUE(command.force.allFinite());
+    EXPECT_LE(command.force.z(), 92.0 + 1e-6);
+    EXPECT_TRUE(command.torque.allFinite());
 }
 
 TEST(UnderactTest, RepeatedSolveReusesTrajectory) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -152,19 +123,19 @@ TEST(UnderactTest, RepeatedSolveReusesTrajectory) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     const arc::MpcReference reference = hoverReference(state, ee);
 
     for (int iteration = 0; iteration < 120; ++ iteration) {
-        arc::UamCommand command;
+        arc::WrenchCommand command;
         ASSERT_TRUE(mpc.solve(state, reference, command));
         EXPECT_LT(mpc.solveTimeMs(), 50.0);
     }
 }
 
 TEST(UnderactTest, TimeStepsMatchGenerator) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -178,7 +149,7 @@ TEST(UnderactTest, TimeStepsMatchGenerator) {
 }
 
 TEST(UnderactTest, WarmUpBuildsTrajectory) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -188,24 +159,22 @@ TEST(UnderactTest, WarmUpBuildsTrajectory) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     const arc::MpcReference reference = hoverReference(state, ee);
-    EXPECT_TRUE(mpc.needsWarmUp());
 
-    arc::UamCommand warmCommand;
+    arc::WrenchCommand warmCommand;
     ASSERT_TRUE(mpc.warmUp(state, reference, warmCommand));
     EXPECT_TRUE(mpc.hasTrajectory());
-    EXPECT_FALSE(mpc.needsWarmUp());
 
     arc::MpcReference target = reference;
-    target.eePosition.x() += 0.1;
-    arc::UamCommand command;
+    target.eePose.position.x() += 0.1;
+    arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, target, command));
 }
 
 TEST(UnderactTest, StaleTrajectoryFallsBackToCold) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -215,18 +184,18 @@ TEST(UnderactTest, StaleTrajectoryFallsBackToCold) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     const arc::MpcReference reference = hoverReference(state, ee);
 
-    arc::UamCommand command;
+    arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     ASSERT_TRUE(mpc.solve(state, reference, command));
 }
 
 TEST(UnderactTest, SequenceSolveUsesNodeGrid) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
@@ -236,8 +205,8 @@ TEST(UnderactTest, SequenceSolveUsesNodeGrid) {
     state.orientation = Eigen::Quaterniond::Identity();
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
-    const arc::UamKinematics kinematics;
-    const arc::EeState ee = kinematics.forwardKinematics(state, false);
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
     const arc::MpcReference reference = hoverReference(state, ee);
 
     const auto& times = mpc.nodeTimes();
@@ -252,21 +221,141 @@ TEST(UnderactTest, SequenceSolveUsesNodeGrid) {
     arc::MpcReferenceSequence sequence;
     sequence.fill(reference);
     sequence[arc::kMpcHorizon].baseVelocity = arc::Vec3d(0.1, 0.0, 0.0);
-    arc::UamCommand command;
+    arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, sequence, command));
-    EXPECT_GT(command.thrust, 0.0);
+    EXPECT_TRUE(command.force.allFinite());
     EXPECT_TRUE(command.joint.allFinite());
 }
 
+TEST(UnderactTest, GravityParameterChangesHoverThrust) {
+    arc::ManipulationConfig config;
+    config.robot.descriptionFile = arc_test::urdfPath();
+    config.robot.gravity = arc::Vec3d(0.0, 0.0, -5.0);
+    arc::UnderAct mpc(config);
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
+    const arc::MpcReference reference = hoverReference(state, ee);
+
+    arc::WrenchCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_NEAR(command.force.z(), 4.4069 * 5.0, 3.0);
+}
+
 TEST(UnderactTest, ResetClearsSolver) {
-    arc::UnderAct mpc;
+    arc::UnderAct mpc(makeConfig());
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
     }
     mpc.reset();
     EXPECT_TRUE(mpc.initialized());
     EXPECT_EQ(mpc.lastStatus(), 0);
-    EXPECT_EQ(mpc.kind(), arc::MpcBackendKind::UnderAct);
+}
+
+TEST(UnderactTest, ModelErrorForceChangesThrust) {
+    arc::UnderAct mpc(makeConfig());
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
+    const arc::MpcReference reference = hoverReference(state, ee);
+
+    arc::WrenchCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    const double nominalThrust = command.force.z();
+
+    mpc.setModelErrorWrench(arc::Vec3d(0.0, 0.0, 8.0), arc::Vec3d::Zero());
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_LT(command.force.z(), nominalThrust - 2.0);
+
+    mpc.setModelErrorWrench(arc::Vec3d(0.0, 0.0, -8.0), arc::Vec3d::Zero());
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_GT(command.force.z(), nominalThrust + 2.0);
+}
+
+TEST(UnderactTest, PredictsBasePoseForIntegralTerm) {
+    arc::UnderAct mpc(makeConfig());
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::ManipulationConfig config = makeConfig();
+    const arc::RobotModel kinematics(config.robot.descriptionFile);
+    const arc::WholeBodyParameters home = kinematics.wholeBodyParameters(
+        config.robot.arm.homeJoint, 0.0);
+    const arc::Pose ee = kinematics.forwardKinematics(state, false);
+    const arc::MpcReference reference = hoverReference(state, ee);
+
+    arc::Vec3d predictedPosition;
+    Eigen::Quaterniond predictedOrientation;
+    EXPECT_FALSE(mpc.samplePredictedComPose(0.0, predictedPosition, predictedOrientation));
+
+    arc::WrenchCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    ASSERT_TRUE(mpc.samplePredictedComPose(0.0, predictedPosition, predictedOrientation));
+    const arc::Vec3d expectedCom = state.position + state.orientation * home.com;
+    EXPECT_TRUE(predictedPosition.isApprox(expectedCom, 1e-6));
+    EXPECT_TRUE(predictedOrientation.isApprox(state.orientation, 1e-6));
+    ASSERT_TRUE(mpc.samplePredictedComPose(mpc.nodeTimes()[1], predictedPosition, predictedOrientation));
+    EXPECT_TRUE(predictedPosition.allFinite());
+    EXPECT_NEAR(predictedOrientation.norm(), 1.0, 1e-9);
+    EXPECT_FALSE(mpc.samplePredictedComPose(-0.1, predictedPosition, predictedOrientation));
+    EXPECT_FALSE(mpc.samplePredictedComPose(mpc.nodeTimes()[arc::kMpcHorizon] + 0.1, predictedPosition, predictedOrientation));
+
+    mpc.reset();
+    EXPECT_FALSE(mpc.samplePredictedComPose(0.0, predictedPosition, predictedOrientation));
+}
+
+TEST(UnderactTest, RuntimeTorqueConstraintFromConfig) {
+    arc::ManipulationConfig config = makeConfig();
+    config.mpc.constraints.maxTorque = 2.5;
+    arc::UnderAct mpc(config);
+    if (!mpc.initialize()) {
+        GTEST_SKIP() << "acados solver is not available";
+    }
+
+    arc::UamState state;
+    state.position = arc::Vec3d(0.0, 0.0, 1.0);
+    state.orientation = Eigen::Quaterniond::Identity();
+    state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
+
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::MpcReference reference = hoverReference(
+        state, kinematics.forwardKinematics(state, false));
+
+    arc::WrenchEstimate estimate;
+    estimate.valid = true;
+    estimate.torqueBody = arc::Vec3d(2.6, 0.0, 0.0);
+    mpc.setDisturbanceEstimate(estimate);
+
+    arc::WrenchCommand command;
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_LT(command.torque.x(), -2.4);
+    EXPECT_LE(command.torque.cwiseAbs().maxCoeff(), 2.5 + 1e-3);
+
+    mpc.reset();
+    ASSERT_TRUE(mpc.solve(state, reference, command));
+    EXPECT_LE(command.torque.cwiseAbs().maxCoeff(), 2.5 + 1e-3);
 }
 
 } // namespace

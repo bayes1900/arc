@@ -1,24 +1,25 @@
 #pragma once
 
-#include <manipulation/tasks/params.h>
+#include <base/iarc.h>
+#include <manipulation/config/tasks.h>
 #include <manipulation/tasks/profile.h>
-#include <manipulation/skills/align.h>
-#include <manipulation/skills/approach.h>
-#include <manipulation/skills/close.h>
-#include <manipulation/skills/contact.h>
-#include <manipulation/skills/lift.h>
-#include <manipulation/skills/place.h>
-#include <manipulation/skills/reach.h>
-#include <manipulation/skills/retreat.h>
-#include <manipulation/skills/track.h>
-#include <manipulation/skills/verify.h>
+#include <manipulation/tasks/skills/align.h>
+#include <manipulation/tasks/skills/approach.h>
+#include <manipulation/tasks/skills/close.h>
+#include <manipulation/tasks/skills/contact.h>
+#include <manipulation/tasks/skills/lift.h>
+#include <manipulation/tasks/skills/place.h>
+#include <manipulation/tasks/skills/reach.h>
+#include <manipulation/tasks/skills/retreat.h>
+#include <manipulation/tasks/skills/track.h>
+#include <manipulation/tasks/skills/verify.h>
 
 namespace arc {
 
 class TaskFactory {
 public:
-    static TaskProfile build(const std::string& taskType, const TaskParams& params) {
-        if (taskType.empty() || taskType == "grasp") {
+    static TaskProfile build(const std::string& taskType, const TasksConfig& params) {
+        if (taskType == "grasp") {
             return buildGrasp_(params);
         }
         if (taskType == "press_button") {
@@ -30,207 +31,186 @@ public:
         if (taskType == "push_slider") {
             return buildPush_(params);
         }
-        return buildGrasp_(params);
+        throw std::invalid_argument("unknown task_type: " + taskType);
     }
 
 private:
-    static TaskProfile baseProfile_(const std::string& name, const TaskParams& params) {
+    static GoalTolerance tolerance_(double position, double rotation) {
+        GoalTolerance tolerance;
+        tolerance.position = position;
+        tolerance.rotation = rotation;
+        return tolerance;
+    }
+    static GoalSpec graspGoalSpec_(const GraspTaskConfig& grasp) {
+        GoalSpec spec;
+        spec.targetOffset = grasp.graspOffset();
+        spec.approachAxisInTarget = grasp.approachAxisInTarget;
+        spec.approachOffset = grasp.approachOffset;
+        spec.lockTargetYaw = grasp.lockTargetYaw;
+        spec.alignTolerance = tolerance_(grasp.alignPositionTolerance, grasp.alignRotationTolerance);
+        spec.approachTolerance = tolerance_(grasp.approachPositionTolerance, grasp.approachRotationTolerance);
+        return spec;
+    }
+    static GoalSpec toolGoalSpec_(const ToolTaskConfig& tool) {
+        GoalSpec spec;
+        spec.alignTolerance = tolerance_(tool.positionTolerance, tool.rotationTolerance);
+        spec.approachTolerance = spec.alignTolerance;
+        return spec;
+    }
+    static TaskProfile baseProfile_(const TasksConfig& params) {
         TaskProfile profile;
-        profile.name = name;
-        profile.gripperOpen = params.gripperOpen;
-        profile.gripperClosed = params.gripperClosed;
+        profile.gripper = params.gripper;
         return profile;
     }
-    static TaskProfile buildGrasp_(const TaskParams& params) {
-        TaskProfile profile = baseProfile_("grasp", params);
-        const GraspTaskParams& grasp = params.grasp;
+    static TaskProfile buildGrasp_(const TasksConfig& params) {
+        TaskProfile profile = baseProfile_(params);
+        const GraspTaskConfig& grasp = params.grasp;
+        profile.usesObjectVerifier = true;
+        profile.goal = graspGoalSpec_(grasp);
+        profile.verify = grasp.verify;
         TrackSkillParams track;
         track.stableDuration = grasp.targetStableDuration;
         track.searchTimeout = grasp.approachTimeout;
-        track.preGrasp = grasp.preGrasp;
-        track.gripper = params.gripperOpen;
+        track.approach = grasp.approach;
+        track.gripper = params.gripper.open;
         profile.skills.push_back(std::make_unique<TrackSkill>(track));
         ApproachSkillParams approach;
         approach.timeout = grasp.approachTimeout;
         approach.targetLostTimeout = grasp.targetLostTimeout;
-        approach.preGrasp = grasp.preGrasp;
-        approach.gripper = params.gripperOpen;
+        approach.approach = grasp.approach;
+        approach.gripper = params.gripper.open;
         profile.skills.push_back(std::make_unique<ApproachSkill>(approach));
         AlignSkillParams align;
         align.stableDuration = grasp.alignStableDuration;
         align.timeout = grasp.alignTimeout;
         align.targetLostTimeout = grasp.targetLostTimeout;
-        align.gripper = params.gripperOpen;
+        align.gripper = params.gripper.open;
         profile.skills.push_back(std::make_unique<AlignSkill>(align));
         CloseSkillParams close;
         close.duration = grasp.closeTimeout;
-        close.gripper = params.gripperClosed;
+        close.gripper = params.gripper.closed;
         profile.skills.push_back(std::make_unique<CloseSkill>(close));
         LiftSkillParams lift;
         lift.duration = grasp.liftDuration;
         lift.minDuration = grasp.minLiftDuration;
         lift.liftHeight = grasp.liftHeight;
-        lift.gripper = params.gripperClosed;
+        lift.gripper = params.gripper.closed;
         profile.skills.push_back(std::make_unique<LiftSkill>(lift));
         VerifySkillParams verify;
         verify.timeout = grasp.verifyTimeout;
         verify.liftHeight = grasp.liftHeight;
-        verify.gripper = params.gripperClosed;
+        verify.gripper = params.gripper.closed;
         profile.skills.push_back(std::make_unique<VerifySkill>(verify));
         PlaceSkillParams place;
         place.duration = grasp.placeDuration;
         place.liftHeight = grasp.liftHeight;
-        place.gripper = params.gripperClosed;
+        place.gripper = params.gripper.closed;
         profile.skills.push_back(std::make_unique<PlaceSkill>(place));
+        const Vec3d graspAxis = normalizedAxis_(grasp.approachAxisInTarget, "task approach axis must be non-zero");
         RetreatSkillParams retreat;
-        retreat.startOffset = 0.0;
-        retreat.endOffset = 0.0;
+        retreat.startLocalOffset = Vec3d::Zero();
+        retreat.endLocalOffset = -graspAxis * grasp.approachOffset;
         retreat.duration = grasp.retreatDuration;
         retreat.holdDuration = 0.0;
-        retreat.gripper = params.gripperOpen;
-        retreat.goalMode = GoalMode::Grasp;
+        retreat.gripper = params.gripper.open;
+        retreat.latch = TargetLatchMode::HOLD;
         profile.skills.push_back(std::make_unique<RetreatSkill>(retreat));
         profile.scriptConfig.autoRetry = true;
         profile.scriptConfig.maxRetries = grasp.maxRetries;
         profile.scriptConfig.retryDetail = "retry";
-        profile.controlMode = TaskControlMode::FixedRate;
         return profile;
     }
-    static TaskProfile buildPress_(const TaskParams& params) {
-        TaskProfile profile = baseProfile_("press_button", params);
-        profile.controlMode = TaskControlMode::SyncedPoll;
-        profile.usesTaskStatus = true;
-        const ToolTaskParams& tool = params.tool;
+    static TaskProfile buildPress_(const TasksConfig& params) {
+        TaskProfile profile = baseProfile_(params);
+        profile.goal = toolGoalSpec_(params.tool);
+        const ToolTaskConfig& tool = params.tool;
+        const ContactConfig& contactParams = tool.contact;
+        profile.skills.push_back(std::make_unique<ReachSkill>(
+            makeReach_(params, Vec3d::Zero(), params.gripper.open)));
+        const Vec3d approachAxis = normalizedAxis_(tool.approachAxisInTarget, "task approach axis must be non-zero");
+        profile.skills.push_back(std::make_unique<ContactSkill>(makeContact_(
+            params, -approachAxis * tool.reachOffset, approachAxis * contactParams.depth,
+            contactParams.duration, contactParams.timeout, params.gripper.closed)));
+        profile.skills.push_back(std::make_unique<RetreatSkill>(makeToolRetreat_(
+            params, approachAxis * contactParams.depth, -approachAxis * tool.retreatDistance)));
+        return profile;
+    }
+    static Vec3d normalizedAxis_(const Vec3d& axis, const char* message) {
+        if (!axis.allFinite() || axis.norm() <= 1e-6) {
+            throw std::invalid_argument(message);
+        }
+        return Vec3d(axis.normalized());
+    }
+    static ReachSkillParams makeReach_(const TasksConfig& params, const Vec3d& endOffset, double gripper) {
+        const ToolTaskConfig& tool = params.tool;
         ReachSkillParams reach;
+        reach.approachAxisInTarget = tool.approachAxisInTarget;
         reach.approachDistance = tool.reachOffset;
+        reach.endOffsetInTarget = endOffset;
         reach.stableDuration = tool.reachStableDuration;
         reach.timeout = tool.reachTimeout;
         reach.targetLostTimeout = tool.targetLostTimeout;
-        reach.gripper = params.gripperOpen;
-        profile.skills.push_back(std::make_unique<ReachSkill>(reach));
+        reach.gripper = gripper;
+        return reach;
+    }
+    static ContactSkillParams makeContact_(const TasksConfig& params, const Vec3d& startLocalOffset,
+        const Vec3d& endLocalOffset, double duration, double timeout, double gripper) {
+        const ToolTaskConfig& tool = params.tool;
+        const ContactConfig& contactParams = tool.contact;
         ContactSkillParams contact;
-        contact.startOffset = -tool.reachOffset;
-        contact.endOffset = tool.contactDepth;
-        contact.engageDuration = tool.contactDuration;
-        contact.stableDuration = tool.contactStableDuration;
-        contact.holdDuration = tool.contactHoldDuration;
-        contact.timeout = tool.contactTimeout;
+        contact.startLocalOffset = startLocalOffset;
+        contact.endLocalOffset = endLocalOffset;
+        contact.engageDuration = duration;
+        contact.stableDuration = contactParams.stableDuration;
+        contact.holdDuration = contactParams.holdDuration;
+        contact.timeout = timeout;
         contact.targetLostTimeout = tool.targetLostTimeout;
-        contact.alongTolerance = tool.contactAlongTolerance;
-        contact.lateralTolerance = tool.contactLateralTolerance;
-        contact.rotationTolerance = tool.contactRotationTolerance;
-        contact.completeOnTaskSuccess = tool.contactUseTaskSuccess;
-        contact.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ContactSkill>(contact));
+        contact.alongTolerance = contactParams.alongTolerance;
+        contact.lateralTolerance = contactParams.lateralTolerance;
+        contact.rotationTolerance = contactParams.rotationTolerance;
+        contact.gripper = gripper;
+        return contact;
+    }
+    static RetreatSkillParams makeToolRetreat_(
+        const TasksConfig& params, const Vec3d& startLocalOffset, const Vec3d& endLocalOffset) {
         RetreatSkillParams retreat;
-        retreat.startOffset = tool.contactDepth;
-        retreat.endOffset = -tool.retreatDistance;
-        retreat.duration = tool.retreatDuration;
-        retreat.gripper = params.gripperOpen;
-        profile.skills.push_back(std::make_unique<RetreatSkill>(retreat));
+        retreat.startLocalOffset = startLocalOffset;
+        retreat.endLocalOffset = endLocalOffset;
+        retreat.duration = params.tool.retreatDuration;
+        retreat.gripper = params.gripper.open;
+        retreat.latch = TargetLatchMode::HOLD;
+        return retreat;
+    }
+    static TaskProfile buildLocalContactTask_(const TasksConfig& params, const Vec3d& startOffset,
+        const Vec3d& direction, double distance, double duration, double timeout) {
+        TaskProfile profile = baseProfile_(params);
+        profile.goal = toolGoalSpec_(params.tool);
+        const ToolTaskConfig& tool = params.tool;
+        const ContactConfig& contactParams = tool.contact;
+        const Vec3d approachAxis = normalizedAxis_(tool.approachAxisInTarget,
+            "task approach axis must be non-zero");
+        profile.skills.push_back(std::make_unique<ReachSkill>(
+            makeReach_(params, startOffset, params.gripper.closed)));
+        profile.skills.push_back(std::make_unique<ContactSkill>(makeContact_(params,
+            startOffset - approachAxis * tool.reachOffset, startOffset,
+            contactParams.duration, contactParams.timeout, params.gripper.closed)));
+        const Vec3d endOffset = startOffset
+            + distance * normalizedAxis_(direction, "task direction must be non-zero");
+        profile.skills.push_back(std::make_unique<ContactSkill>(makeContact_(
+            params, startOffset, endOffset, duration, timeout, params.gripper.closed)));
+        profile.skills.push_back(std::make_unique<RetreatSkill>(makeToolRetreat_(
+            params, endOffset, endOffset - approachAxis * tool.retreatDistance)));
         return profile;
     }
-    static TaskProfile buildPull_(const TaskParams& params) {
-        TaskProfile profile = baseProfile_("pull_lever", params);
-        profile.controlMode = TaskControlMode::SyncedPoll;
-        profile.usesTaskStatus = true;
-        const ToolTaskParams& tool = params.tool;
-        ReachSkillParams reach;
-        reach.approachDistance = tool.reachOffset;
-        reach.endOffsetInTarget = tool.pullLeverStartOffset;
-        reach.stableDuration = tool.reachStableDuration;
-        reach.timeout = tool.reachTimeout;
-        reach.targetLostTimeout = tool.targetLostTimeout;
-        reach.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ReachSkill>(reach));
-        ContactSkillParams insert;
-        insert.useLocalOffsets = true;
-        insert.startLocalOffset = tool.pullLeverStartOffset + Vec3d(0.0, 0.0, tool.reachOffset);
-        insert.endLocalOffset = tool.pullLeverStartOffset;
-        insert.engageDuration = tool.contactDuration;
-        insert.stableDuration = tool.contactStableDuration;
-        insert.holdDuration = tool.contactHoldDuration;
-        insert.timeout = tool.contactTimeout;
-        insert.targetLostTimeout = tool.targetLostTimeout;
-        insert.alongTolerance = tool.contactAlongTolerance;
-        insert.lateralTolerance = tool.contactLateralTolerance;
-        insert.rotationTolerance = tool.contactRotationTolerance;
-        insert.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ContactSkill>(insert));
-        ContactSkillParams contact;
-        contact.useLocalOffsets = true;
-        contact.startLocalOffset = tool.pullLeverStartOffset;
-        const Vec3d pullDirection = tool.pullLeverDirection.norm() > 1e-6
-            ? Vec3d(tool.pullLeverDirection.normalized()) : Vec3d(0.0, -1.0, -0.4).normalized();
-        contact.endLocalOffset = tool.pullLeverStartOffset + tool.pullLeverDistance * pullDirection;
-        contact.engageDuration = tool.pullLeverDuration;
-        contact.stableDuration = tool.contactStableDuration;
-        contact.holdDuration = tool.contactHoldDuration;
-        contact.timeout = tool.pullLeverTimeout;
-        contact.targetLostTimeout = tool.targetLostTimeout;
-        contact.completeOnTaskSuccess = tool.contactUseTaskSuccess;
-        contact.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ContactSkill>(contact));
-        RetreatSkillParams retreat;
-        retreat.useLocalOffsets = true;
-        retreat.startLocalOffset = contact.endLocalOffset;
-        retreat.endLocalOffset = contact.endLocalOffset + Vec3d(0.0, 0.0, tool.retreatDistance);
-        retreat.duration = tool.retreatDuration;
-        retreat.gripper = params.gripperOpen;
-        profile.skills.push_back(std::make_unique<RetreatSkill>(retreat));
-        return profile;
+    static TaskProfile buildPull_(const TasksConfig& params) {
+        const PullLeverConfig& lever = params.tool.pullLever;
+        return buildLocalContactTask_(params, lever.startOffset, lever.direction,
+            lever.distance, lever.duration, lever.timeout);
     }
-    static TaskProfile buildPush_(const TaskParams& params) {
-        TaskProfile profile = baseProfile_("push_slider", params);
-        profile.controlMode = TaskControlMode::SyncedPoll;
-        profile.usesTaskStatus = true;
-        profile.hasIntegralAxisOverride = true;
-        profile.toolIntegralAxisInTarget = params.pushSliderIntegralAxis;
-        const ToolTaskParams& tool = params.tool;
-        ReachSkillParams reach;
-        reach.approachDistance = tool.reachOffset;
-        reach.endOffsetInTarget = tool.pushSliderStartOffset;
-        reach.stableDuration = tool.reachStableDuration;
-        reach.timeout = tool.reachTimeout;
-        reach.targetLostTimeout = tool.targetLostTimeout;
-        reach.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ReachSkill>(reach));
-        ContactSkillParams insert;
-        insert.useLocalOffsets = true;
-        insert.startLocalOffset = tool.pushSliderStartOffset + Vec3d(0.0, 0.0, tool.reachOffset);
-        insert.endLocalOffset = tool.pushSliderStartOffset;
-        insert.engageDuration = tool.contactDuration;
-        insert.stableDuration = tool.contactStableDuration;
-        insert.holdDuration = tool.contactHoldDuration;
-        insert.timeout = tool.contactTimeout;
-        insert.targetLostTimeout = tool.targetLostTimeout;
-        insert.alongTolerance = tool.contactAlongTolerance;
-        insert.lateralTolerance = tool.contactLateralTolerance;
-        insert.rotationTolerance = tool.contactRotationTolerance;
-        insert.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ContactSkill>(insert));
-        ContactSkillParams contact;
-        contact.useLocalOffsets = true;
-        contact.startLocalOffset = tool.pushSliderStartOffset;
-        const Vec3d pushDirection = tool.pushSliderDirection.norm() > 1e-6
-            ? Vec3d(tool.pushSliderDirection.normalized()) : Vec3d(-1.0, 0.0, 0.0);
-        contact.endLocalOffset = tool.pushSliderStartOffset + tool.pushSliderDistance * pushDirection;
-        contact.engageDuration = tool.pushSliderDuration;
-        contact.stableDuration = tool.contactStableDuration;
-        contact.holdDuration = tool.contactHoldDuration;
-        contact.timeout = tool.pushSliderTimeout;
-        contact.targetLostTimeout = tool.targetLostTimeout;
-        contact.completeOnTaskSuccess = tool.contactUseTaskSuccess;
-        contact.gripper = params.gripperClosed;
-        profile.skills.push_back(std::make_unique<ContactSkill>(contact));
-        RetreatSkillParams retreat;
-        retreat.useLocalOffsets = true;
-        retreat.startLocalOffset = contact.endLocalOffset;
-        retreat.endLocalOffset = contact.endLocalOffset + Vec3d(0.0, 0.0, tool.retreatDistance);
-        retreat.duration = tool.retreatDuration;
-        retreat.gripper = params.gripperOpen;
-        profile.skills.push_back(std::make_unique<RetreatSkill>(retreat));
-        return profile;
+    static TaskProfile buildPush_(const TasksConfig& params) {
+        const PushSliderConfig& slider = params.tool.pushSlider;
+        return buildLocalContactTask_(params, slider.startOffset, slider.direction,
+            slider.distance, slider.duration, slider.timeout);
     }
 };
 

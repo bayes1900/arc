@@ -1,9 +1,9 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
+#include <base/manifold/math.h>
 #include <lio/lioconfig.h>
 #include <lio/liotypes.h>
-#include <base/manifold/math.h>
 #include <lio/geometry.h>
 #include <lio/ekf.h>
 
@@ -11,7 +11,7 @@ namespace arc {
 
 class ImuProcessor {
 public:
-    explicit ImuProcessor(const LioConfig& config)
+    ImuProcessor(const LioConfig& config)
         : lidarType_(config.lidarType)
         , lidarRwrtImu_(config.extrinsicR)
         , lidarTwrtImu_(config.extrinsicT)

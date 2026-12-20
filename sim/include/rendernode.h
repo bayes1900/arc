@@ -28,7 +28,7 @@ namespace arc {
 
 class RenderNode {
 public:
-    explicit RenderNode(rclcpp::Node::SharedPtr node)
+    RenderNode(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         width_ = node_->declare_parameter<int>("cam_width", 640);

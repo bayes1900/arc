@@ -29,6 +29,7 @@ parser.add_argument("--state_port", type=int, default=46000)
 parser.add_argument("--command_port", type=int, default=46001)
 parser.add_argument("--ros_host", type=str, default="127.0.0.1")
 parser.add_argument("--mass", type=float, default=4.4069)
+parser.add_argument("--imu-rate", type=float, default=100.0)
 parser.add_argument("--command_timeout", type=float, default=0.2)
 parser.add_argument("--goal-offset", type=float, nargs=3, default=None)
 parser.add_argument("--goal-frame", type=str, choices=["world", "base_link"], default="world")
@@ -318,10 +319,17 @@ def main():
     command = None
     commandTime = 0.0
     stateSeq = 0
+    imuSeq = 0
+    imuPeriod = 1.0 / max(args.imu_rate, 1.0)
+    nextImuTime = 0.0
+    prevImuTime = None
+    prevImuComPosition = None
+    prevImuComVelocity = None
     visionTarget = None
 
     def applyAction():
         nonlocal command, commandTime, stateSeq, settling
+        nonlocal imuSeq, nextImuTime, prevImuTime, prevImuComPosition, prevImuComVelocity
         if settling:
             basePose = torch.tensor(
                 [[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]],
@@ -341,19 +349,22 @@ def main():
             command = incoming
             commandTime = now
 
+        armHold = robot.data.joint_pos[0, armJoints].cpu().tolist()
         if command is None or now - commandTime > args.command_timeout:
             command = {
                 "force": [0.0, 0.0, args.mass * 9.81],
                 "torque": [0.0, 0.0, 0.0],
-                "joint": robot.data.joint_pos[0, armJoints].cpu().tolist(),
+                "joint": armHold,
                 "gripper": 1.0,
             }
 
         baseState = robot.data.body_link_state_w[0, baseLinkIdx]
         baseQuatXyzw = baseState[3:7].cpu().tolist()
-        rotation = quatToMatrix([
-            baseQuatXyzw[3], baseQuatXyzw[0], baseQuatXyzw[1], baseQuatXyzw[2]])
+        baseQuatWxyz = [
+            baseQuatXyzw[3], baseQuatXyzw[0], baseQuatXyzw[1], baseQuatXyzw[2]]
+        rotation = quatToMatrix(baseQuatWxyz)
         forceWorld = np.asarray(command["force"], dtype=np.float64)
+        torqueCommand = np.asarray(command["torque"], dtype=np.float64)
 
         armTargets = torch.tensor(
             [command["joint"]], device=robot.device, dtype=torch.float32)
@@ -377,7 +388,7 @@ def main():
         )
         composer.add_forces_and_torques_index(
             torques=torch.tensor(
-                command["torque"], device=robot.device, dtype=torch.float32).reshape(1, 1, 3),
+                torqueCommand, device=robot.device, dtype=torch.float32).reshape(1, 1, 3),
             body_ids=[controlBodyIdx],
             env_ids=[0],
             is_global=False,
@@ -420,6 +431,36 @@ def main():
             objectPose=objectPose,
             seq=stateSeq,
         )
+        if args.imu_rate > 0.0 and simStamp + 1e-9 >= nextImuTime:
+            bodyMasses = robot.data.body_mass.torch[0].detach().cpu().numpy()
+            bodyComs = proxyToNumpy(robot.data.body_com_pos_w[0])
+            massTotal = max(float(bodyMasses.sum()), 1e-9)
+            comWorld = (bodyMasses[:, None] * bodyComs).sum(axis=0) / massTotal
+            bodyLinVel = None
+            bodyLinVelData = getattr(robot.data, "body_lin_vel_w", None)
+            if bodyLinVelData is not None:
+                candidate = proxyToNumpy(bodyLinVelData[0])
+                if candidate.shape == bodyComs.shape:
+                    bodyLinVel = candidate
+            if bodyLinVel is not None:
+                comVelocity = (bodyMasses[:, None] * bodyLinVel).sum(axis=0) / massTotal
+            elif prevImuComPosition is not None and prevImuTime is not None:
+                span = max(simStamp - prevImuTime, 1e-9)
+                comVelocity = (comWorld - prevImuComPosition) / span
+            else:
+                comVelocity = np.zeros(3)
+            if prevImuComVelocity is None or prevImuTime is None:
+                accelWorld = np.zeros(3)
+            else:
+                span = max(simStamp - prevImuTime, 1e-9)
+                accelWorld = (comVelocity - prevImuComVelocity) / span
+            prevImuTime = simStamp
+            prevImuComPosition = comWorld
+            prevImuComVelocity = comVelocity
+            accelBody = rotation.T @ (accelWorld - np.array([0.0, 0.0, -9.81]))
+            imuSeq += 1
+            side.sendImu(simStamp, accelBody, angularVelBody, imuSeq)
+            nextImuTime += imuPeriod
         status = readTaskStatus(env_unwrapped, taskKey)
         side.sendTaskStatus(stamp=simStamp, seq=stateSeq, **status)
     def ignoreActions(actions):

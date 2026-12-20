@@ -1,15 +1,21 @@
+#include <base/iarc.h>
 #include <gtest/gtest.h>
 
-#include <manipulation/perception/tracker.h>
-
-#include <cmath>
+#include <manipulation/core/tracker.h>
 
 namespace {
 
-arc::TaskTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw = 0.0) {
+arc::TrackerConfig trackerConfig() {
+    return arc::TrackerConfig();
+}
+
+arc::TargetTracker makeTracker() {
+    return arc::TargetTracker(trackerConfig(), 0.15);
+}
+
+arc::TaskTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw=0.0) {
     arc::TaskTarget target;
     target.stamp = stamp;
-    target.targetId = 7;
     target.pose.translation() = position;
     target.pose.linear() = arc::misc::rotationFromRpy(0.0, 0.0, yaw);
     target.age = 0.01;
@@ -18,7 +24,7 @@ arc::TaskTarget makeTarget(double stamp, const arc::Vec3d& position, double yaw 
 }
 
 TEST(TargetTrackerTest, TracksStaticTarget) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     for (int i = 0; i < 20; ++ i) {
         const arc::TaskTarget target = makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5));
         EXPECT_TRUE(tracker.update(target, 0.05 * i + 0.01));
@@ -32,7 +38,7 @@ TEST(TargetTrackerTest, TracksStaticTarget) {
 }
 
 TEST(TargetTrackerTest, RejectsPositionOutlier) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     for (int i = 0; i < 10; ++ i) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5)), 0.05 * i + 0.01);
     }
@@ -45,7 +51,7 @@ TEST(TargetTrackerTest, RejectsPositionOutlier) {
 }
 
 TEST(TargetTrackerTest, LosesTargetAfterInvalidFrames) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     for (int i = 0; i < 10; ++ i) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5)), 0.05 * i + 0.01);
     }
@@ -59,7 +65,7 @@ TEST(TargetTrackerTest, LosesTargetAfterInvalidFrames) {
 }
 
 TEST(TargetTrackerTest, PredictsConstantVelocity) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     for (int i = 0; i < 20; ++ i) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(0.05 * i, 0.0, 0.5)), 0.05 * i + 0.01);
     }
@@ -71,8 +77,24 @@ TEST(TargetTrackerTest, PredictsConstantVelocity) {
     EXPECT_NEAR(predicted.pose.translation().z(), 0.5, 1e-6);
 }
 
+TEST(TargetTrackerTest, RejectsStaleAndFutureMeasurements) {
+    arc::TargetTracker tracker = makeTracker();
+    arc::TaskTarget stale = makeTarget(100.0, arc::Vec3d(1.0, 0.2, 0.5));
+    stale.age = 0.29;
+    EXPECT_FALSE(tracker.update(stale, 100.0));
+    EXPECT_FALSE(tracker.tracking());
+
+    arc::TaskTarget future = makeTarget(2.0, arc::Vec3d(1.0, 0.2, 0.5));
+    EXPECT_FALSE(tracker.update(future, 1.0));
+    EXPECT_FALSE(tracker.tracking());
+
+    arc::TaskTarget negative = makeTarget(1.0, arc::Vec3d(1.0, 0.2, 0.5));
+    negative.age = -0.01;
+    EXPECT_FALSE(tracker.update(negative, 1.01));
+}
+
 TEST(TargetTrackerTest, IgnoresDuplicateStamp) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     const arc::TaskTarget target = makeTarget(0.0, arc::Vec3d(1.0, 0.2, 0.5));
     ASSERT_TRUE(tracker.update(target, 0.01));
     const arc::TaskTarget before = tracker.target();
@@ -83,7 +105,7 @@ TEST(TargetTrackerTest, IgnoresDuplicateStamp) {
 }
 
 TEST(TargetTrackerTest, ResetsVelocityAfterLongGap) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     for (int i = 0; i < 20; ++ i) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(0.05 * i, 0.0, 0.5)), 0.05 * i + 0.01);
     }
@@ -96,8 +118,27 @@ TEST(TargetTrackerTest, ResetsVelocityAfterLongGap) {
     EXPECT_NEAR(tracker.target().angularVelocity.norm(), 0.0, 1e-9);
 }
 
+TEST(TargetTrackerTest, EstimatesConstantAngularVelocity) {
+    arc::TargetTracker tracker = makeTracker();
+    for (int i = 0; i < 80; ++ i) {
+        tracker.update(makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5), 0.05 * i), 0.05 * i + 0.01);
+    }
+    EXPECT_NEAR(tracker.target().angularVelocity.z(), 1.0, 0.05);
+}
+
+TEST(TargetTrackerTest, ClampsInitialVelocity) {
+    arc::TargetTracker tracker = makeTracker();
+    arc::TaskTarget target = makeTarget(0.0, arc::Vec3d(1.0, 0.2, 0.5));
+    target.linearVelocity = arc::Vec3d(100.0, 0.0, 0.0);
+    ASSERT_TRUE(tracker.update(target, 0.01));
+    EXPECT_LE(tracker.target().linearVelocity.norm(), trackerConfig().maxLinearVelocity + 1e-9);
+    arc::TaskTarget predicted;
+    ASSERT_TRUE(tracker.predicted(0.06, predicted));
+    EXPECT_NEAR(predicted.pose.translation().x(), tracker.target().pose.translation().x(), 0.1);
+}
+
 TEST(TargetTrackerTest, FiltersOrientation) {
-    arc::TargetTracker tracker;
+    arc::TargetTracker tracker = makeTracker();
     for (int i = 0; i < 20; ++ i) {
         tracker.update(makeTarget(0.05 * i, arc::Vec3d(1.0, 0.2, 0.5), 0.02 * i), 0.05 * i + 0.01);
     }

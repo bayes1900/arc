@@ -1,10 +1,6 @@
 #pragma once
 
-#include <chrono>
-#include <memory>
-#include <string>
-#include <vector>
-
+#include <base/iarc.h>
 #include <builtin_interfaces/msg/time.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <arcmsgs/msg/lio_status.hpp>
@@ -20,7 +16,7 @@ namespace arc {
 
 class LioNode {
 public:
-    explicit LioNode(rclcpp::Node::SharedPtr node);
+    LioNode(rclcpp::Node::SharedPtr node);
     ~LioNode();
 
     LioNode(const LioNode&) = delete;

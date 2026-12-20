@@ -36,19 +36,19 @@ parser.add_argument(
     "--base-pos", type=float, nargs=3, default=None,
     help="initial base position in world; held during arm settling")
 parser.add_argument("--command_timeout", type=float, default=0.2)
-parser.add_argument("--stabilize", action="store_true", default=True)
+parser.add_argument("--stabilize", action="store_true", default=False)
 parser.add_argument("--no-stabilize", dest="stabilize", action="store_false")
 parser.add_argument("--kR", type=float, default=10.0)
 parser.add_argument("--kD", type=float, default=3.0)
 parser.add_argument("--ki", type=float, default=2.0)
 parser.add_argument("--integral_limit", type=float, default=2.0)
 parser.add_argument("--torque_limit", type=float, default=10.0)
-parser.add_argument("--altitude-hold", action="store_true", default=True)
+parser.add_argument("--altitude-hold", action="store_true", default=False)
 parser.add_argument("--no-altitude-hold", dest="altitude_hold", action="store_false")
 parser.add_argument("--target_z", type=float, default=1.0)
 parser.add_argument("--kZ", type=float, default=4.0)
 parser.add_argument("--kDZ", type=float, default=2.0)
-parser.add_argument("--use-command-torque", action="store_true", default=False)
+parser.add_argument("--use-command-torque", action="store_true", default=True)
 parser.add_argument("--test-torque", type=float, default=0.0)
 parser.add_argument("--test-torque-y", type=float, default=0.0)
 parser.add_argument("--test-torque-z", type=float, default=0.0)
@@ -116,7 +116,7 @@ parser.add_argument("--px4-autolaunch", action="store_true", default=True)
 parser.add_argument(
     "--no-px4-autolaunch", dest="px4_autolaunch", action="store_false")
 parser.add_argument("--px4-log", type=str, default="/tmp/px4_hil.log")
-parser.add_argument("--rotor-tau", type=float, default=0.002)
+parser.add_argument("--rotor-tau", type=float, default=0.02)
 parser.add_argument(
     "--force-point",
     choices=["system-com", "base-origin", "base-com"],
@@ -559,11 +559,13 @@ def main():
         imuPeriod = 1.0 / max(args.imu_rate, 1.0)
         nextLidarTime = lidarPeriod - 1e-9
         nextImuTime = 0.0
-        prevImuVelocity = None
+        prevImuTime = None
+        prevImuComPosition = None
+        prevImuComVelocity = None
 
         def publishSensors(simTime, locked=False):
             nonlocal lidarSeq, imuSeq, nextLidarTime, nextImuTime
-            nonlocal prevImuVelocity
+            nonlocal prevImuTime, prevImuComPosition, prevImuComVelocity
             if args.lidar and lidar is not None:
                 lidar.update(dt)
                 if simTime + 1e-9 >= nextLidarTime:
@@ -574,15 +576,35 @@ def main():
                     if lidarSeq % 20 == 0:
                         print("LIDAR seq=%d t=%.3f points=%d" % (
                             lidarSeq, simTime, len(points)), flush=True)
-            if args.lidar and args.imu_rate > 0.0 and simTime + 1e-9 >= nextImuTime:
-                velocity = robot.data.root_lin_vel_w[0].cpu().numpy()
+            if args.imu_rate > 0.0 and simTime + 1e-9 >= nextImuTime:
+                masses = robot.data.body_mass[0].cpu().numpy()
+                coms = robot.data.body_com_pos_w[0].cpu().numpy()
+                massTotal = max(float(masses.sum()), 1e-9)
+                comWorld = (masses[:, None] * coms).sum(axis=0) / massTotal
+                bodyLinVelData = getattr(robot.data, "body_lin_vel_w", None)
+                bodyLinVel = None
+                if bodyLinVelData is not None:
+                    candidate = bodyLinVelData[0].cpu().numpy()
+                    if candidate.shape == coms.shape:
+                        bodyLinVel = candidate
+                if bodyLinVel is not None:
+                    comVelocity = (masses[:, None] * bodyLinVel).sum(axis=0) / massTotal
+                elif prevImuComPosition is not None and prevImuTime is not None:
+                    span = max(simTime - prevImuTime, 1e-9)
+                    comVelocity = (comWorld - prevImuComPosition) / span
+                else:
+                    comVelocity = np.zeros(3)
                 if locked:
                     accelWorld = np.zeros(3)
-                elif prevImuVelocity is None:
+                    comVelocity = np.zeros(3)
+                elif prevImuComVelocity is None or prevImuTime is None:
                     accelWorld = np.zeros(3)
                 else:
-                    accelWorld = (velocity - prevImuVelocity) / max(dt, 1e-9)
-                prevImuVelocity = velocity
+                    span = max(simTime - prevImuTime, 1e-9)
+                    accelWorld = (comVelocity - prevImuComVelocity) / span
+                prevImuTime = simTime
+                prevImuComPosition = comWorld
+                prevImuComVelocity = comVelocity
                 rootQuat = quatXyzwToWxyz(robot.data.root_quat_w[0].cpu().tolist())
                 rotation = quatToMatrix(rootQuat)
                 accelBody = rotation.T @ (accelWorld - np.array([0.0, 0.0, -9.81]))
@@ -592,11 +614,12 @@ def main():
                 nextImuTime += imuPeriod
 
         command = None
-        commandKind = "wrench"
         prevQuat = None
         prevStep = -1
         commandTime = 0.0
         attitudeIntegral = np.zeros(3)
+        wrenchForceState = None
+        wrenchTorqueState = None
         startTime = time.monotonic()
         step = 0
         latencyTrace = os.environ.get("LATENCY_TRACE") == "1"
@@ -636,7 +659,6 @@ def main():
                 incoming = side.pollCommand()
                 if incoming is not None:
                     command = incoming
-                    commandKind = incoming.get("kind", "wrench")
                     commandTime = now
                     if latencyTrace:
                         commandSeq = int(incoming.get("seq", 0))
@@ -646,8 +668,7 @@ def main():
                                 % (commandSeq, time.monotonic()),
                                 flush=True)
                     if step % 100 == 0:
-                        print("UDP_CMD kind=%s joint=%s" % (
-                            commandKind,
+                        print("UDP_CMD joint=%s" % (
                             np.round(incoming.get("joint", []), 3).tolist()),
                             flush=True)
                 if args.wait_for_command and command is None:
@@ -686,88 +707,42 @@ def main():
                     if args.arm_swing > 0.0:
                         phase = 2.0 * np.pi * 0.4 * (step * dt)
                         jointHold = [0.0, 1.4 + args.arm_swing * np.sin(phase), 1.3, 1.4]
-                    if commandKind == "attitude":
-                        command = {
-                            "kind": "attitude",
-                            "orientation": [1.0, 0.0, 0.0, 0.0],
-                            "torque": [0.0, 0.0, 0.0],
-                            "thrust": args.mass * 9.81,
-                            "joint": jointHold,
-                            "gripper": 1.0,
-                        }
-                    else:
-                        command = {
-                            "kind": "wrench",
-                            "force": [0.0, 0.0, args.mass * 9.81],
-                            "torque": [0.0, 0.0, 0.0],
-                            "joint": jointHold,
-                            "gripper": 1.0,
-                        }
+                    command = {
+                        "force": [0.0, 0.0, args.mass * 9.81],
+                        "torque": [0.0, 0.0, 0.0],
+                        "joint": jointHold,
+                        "gripper": 1.0,
+                    }
 
                 rootQuatRaw = robot.data.root_quat_w[0].cpu().tolist()
                 rootQuat = quatXyzwToWxyz(rootQuatRaw)
                 angularVelocity = robot.data.root_link_ang_vel_b[0].cpu().numpy()
 
-                if commandKind == "attitude":
-                    desiredQuat = command.get("orientation", [1.0, 0.0, 0.0, 0.0])
-                    thrust = float(command.get("thrust", args.mass * 9.81))
-                    bodyZ = quatToMatrix(rootQuat)[:, 2]
-                    forceCommand = thrust * bodyZ
-                    if px4Mode:
-                        torqueCommand = np.asarray(
-                            command["torque"], dtype=np.float64)
-                        torqueCommand = np.clip(
-                            torqueCommand, -args.torque_limit, args.torque_limit)
-                    elif int(command.get("mode", 1)) == 3:
-                        attitudeIntegral[:] = 0.0
-                        torqueCommand = np.asarray(
-                            command["torque"], dtype=np.float64)
-                        torqueCommand = np.clip(
-                            torqueCommand, -args.torque_limit, args.torque_limit)
-                    else:
-                        # A quadrotor is underactuated: roll/pitch torque from the MPC
-                        # model conflicts with the tilt required to realize the force.
-                        # Only the yaw component is an independent attitude input.
-                        torqueFeedforward = np.asarray(
-                            command["torque"], dtype=np.float64)
-                        torqueFeedforward[:2] = 0.0
-                        attitudeErrorValue = attitudeError(rootQuat, desiredQuat)
+                forceCommand = np.asarray(command["force"], dtype=np.float64)
+                if px4Mode:
+                    torqueCommand = np.asarray(
+                        command["torque"], dtype=np.float64)
+                else:
+                    torqueCommand = np.asarray(command["torque"], dtype=np.float64) if args.use_command_torque else np.zeros(3)
+                    if args.stabilize:
+                        attitudeErrorValue = attitudeError(
+                            rootQuat, [1.0, 0.0, 0.0, 0.0])
                         attitudeIntegral += args.ki * attitudeErrorValue * dt
                         attitudeIntegral = np.clip(
                             attitudeIntegral,
                             -args.integral_limit, args.integral_limit)
-                        torqueCommand = (torqueFeedforward
+                        torqueCommand = (torqueCommand
                             + args.kR * attitudeErrorValue
                             + attitudeIntegral
                             - args.kD * angularVelocity)
-                        torqueCommand = np.clip(
-                            torqueCommand, -args.torque_limit, args.torque_limit)
-                else:
-                    forceCommand = np.asarray(command["force"], dtype=np.float64)
-                    if px4Mode:
-                        torqueCommand = np.asarray(
-                            command["torque"], dtype=np.float64)
-                    else:
-                        torqueCommand = np.asarray(command["torque"], dtype=np.float64) if args.use_command_torque else np.zeros(3)
-                        if args.stabilize:
-                            attitudeErrorValue = attitudeError(
-                                rootQuat, [1.0, 0.0, 0.0, 0.0])
-                            attitudeIntegral += args.ki * attitudeErrorValue * dt
-                            attitudeIntegral = np.clip(
-                                attitudeIntegral,
-                                -args.integral_limit, args.integral_limit)
-                            torqueCommand = (torqueCommand
-                                + args.kR * attitudeErrorValue
-                                + attitudeIntegral
-                                - args.kD * angularVelocity)
-                            torqueCommand = np.clip(torqueCommand, -args.torque_limit, args.torque_limit)
+                        torqueCommand = np.clip(torqueCommand, -args.torque_limit, args.torque_limit)
 
-                        if args.altitude_hold:
-                            position = robot.data.root_pos_w[0].cpu().numpy()
-                            velocity = robot.data.root_lin_vel_w[0].cpu().numpy()
-                            forceCommand[0] += -args.kZ * (position[0] - baseHome[0]) - args.kDZ * velocity[0]
-                            forceCommand[1] += -args.kZ * (position[1] - baseHome[1]) - args.kDZ * velocity[1]
-                            forceCommand[2] += -args.kZ * (position[2] - args.target_z) - args.kDZ * velocity[2]
+                    if args.altitude_hold:
+                        position = robot.data.root_pos_w[0].cpu().numpy()
+                        velocity = robot.data.root_lin_vel_w[0].cpu().numpy()
+                        forceCommand[0] += -args.kZ * (position[0] - baseHome[0]) - args.kDZ * velocity[0]
+                        forceCommand[1] += -args.kZ * (position[1] - baseHome[1]) - args.kDZ * velocity[1]
+                        forceCommand[2] += -args.kZ * (position[2] - args.target_z) - args.kDZ * velocity[2]
 
                 if args.test_torque != 0.0 or args.test_torque_y != 0.0 or args.test_torque_z != 0.0:
                     torqueCommand = np.array([
@@ -783,10 +758,20 @@ def main():
                 composer.reset()
                 appliedForceWorld = np.asarray(forceCommand, dtype=np.float64).copy()
                 appliedTorqueBody = np.asarray(torqueCommand, dtype=np.float64).copy()
+                actuatorAlpha = 1.0 - math.exp(-dt / max(args.rotor_tau, 1e-6))
                 if px4Mode:
+                    rootPos = robot.data.root_pos_w[0].cpu().numpy()
+                    rotBody = quatToMatrix(rootQuat)
+                    masses = robot.data.body_mass[0].cpu().numpy()
+                    coms = robot.data.body_com_pos_w[0].cpu().numpy()
+                    systemComWorld = (masses[:, None] * coms).sum(axis=0) / masses.sum()
+                    liveComBaseFlu = rotBody.T @ (systemComWorld - rootPos)
+                    deltaComFlu = liveComBaseFlu - vehicle.comOffsetBaseFlu()
+                    forceBodyFlu = rotBody.T @ forceCommand
+                    torqueStaticBodyFlu = torqueCommand + np.cross(deltaComFlu, forceBodyFlu)
                     forceFrd = FrameConvention.forceEnuToBodyFrd(
                         forceCommand, rootQuat)
-                    torqueFrd = FrameConvention.torqueFluToFrd(torqueCommand)
+                    torqueFrd = FrameConvention.torqueFluToFrd(torqueStaticBodyFlu)
                     wrenchFrd = np.concatenate([torqueFrd, forceFrd])
                     setpoint = allocation.wrenchFrdToSetpoint(wrenchFrd)
                     motors = None
@@ -810,14 +795,9 @@ def main():
                             motorSource = "px4"
                     if motors is None:
                         motors = allocation.motorCommands(wrenchFrd)
-                    alpha = min(1.0, dt / max(args.rotor_tau, 1e-6))
-                    motorState += alpha * (motors - motorState)
+                    motorState += actuatorAlpha * (motors - motorState)
                     motorState = np.clip(motorState, 0.0, 1.0)
-                    rootPos = robot.data.root_pos_w[0].cpu().numpy()
-                    rotBody = quatToMatrix(rootQuat)
-                    rotorPositionsCogFlu = (
-                        vehicle.rotorPositions - vehicle.comOffsetBase) * np.array(
-                            [1.0, -1.0, -1.0])
+                    rotorPositionsCogFlu = vehicle.rotorPositionsFlu() - liveComBaseFlu
                     rotorAxesFlu = vehicle.rotorAxesFlu()
                     netForceWorld = np.zeros(3)
                     netTorqueBody = np.zeros(3)
@@ -840,9 +820,6 @@ def main():
                                np.round(torqueFrd, 4).tolist(),
                                np.round(netTorqueBody, 4).tolist(),
                                np.round(motors, 4).tolist()), flush=True)
-                    masses = robot.data.body_mass[0].cpu().numpy()
-                    coms = robot.data.body_com_pos_w[0].cpu().numpy()
-                    systemComWorld = (masses[:, None] * coms).sum(axis=0) / masses.sum()
                     composer.add_forces_and_torques_index(
                         torch.tensor(
                             netForceWorld, device=device,
@@ -867,10 +844,17 @@ def main():
                             np.round(setpoint, 3).tolist(),
                             np.round(outForce.numpy()[0, baseBody], 3).tolist()), flush=True)
                 else:
+                    if wrenchForceState is None:
+                        wrenchForceState = np.asarray(forceCommand, dtype=np.float64).copy()
+                        wrenchTorqueState = np.asarray(torqueCommand, dtype=np.float64).copy()
+                    wrenchForceState = wrenchForceState + actuatorAlpha * (forceCommand - wrenchForceState)
+                    wrenchTorqueState = wrenchTorqueState + actuatorAlpha * (torqueCommand - wrenchTorqueState)
+                    appliedForceWorld = np.asarray(wrenchForceState, dtype=np.float64).copy()
+                    appliedTorqueBody = np.asarray(wrenchTorqueState, dtype=np.float64).copy()
                     force = torch.tensor(
-                        forceCommand, device=device, dtype=torch.float32).reshape(1, 1, 3)
+                        appliedForceWorld, device=device, dtype=torch.float32).reshape(1, 1, 3)
                     torque = torch.tensor(
-                        torqueCommand, device=device, dtype=torch.float32).reshape(1, 1, 3)
+                        appliedTorqueBody, device=device, dtype=torch.float32).reshape(1, 1, 3)
                     positions = None
                     point = None
                     if args.force_point == "system-com":

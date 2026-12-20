@@ -1,7 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-
+#include <base/iarc.h>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
@@ -15,8 +14,8 @@ class BundleAdjustmentBase {
 public:
     void computeError(
         double& error,
-        std::map<int, std::vector<std::pair<TimeCamId, double>>>* outliers = nullptr,
-        double outlierThreshold = 0
+        std::map<int, std::vector<std::pair<TimeCamId, double>>>* outliers=nullptr,
+        double outlierThreshold=0
     ) const;
     void filterOutliers(double outlierThreshold, int minNumObs);
     void optimizeSingleFramePose(

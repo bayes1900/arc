@@ -1,8 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <memory>
-
 #include <base/iarc.h>
 #include <env/sdfmap.h>
 #include <explore/exploration/explorationdata.h>
@@ -71,7 +68,7 @@ protected:
         hgrid_ = std::make_unique<arc::HGrid>(*map_, gridParams, astarOptions);
         const std::string tspDir = (std::filesystem::temp_directory_path() / "arc_swarm_tsp").string();
         std::filesystem::remove_all(tspDir);
-        tspSolver_ = std::make_unique<arc::TspSolver>(tspDir, "swarm");
+        tspSolver_ = std::make_unique<arc::TspSolver>(tspDir, "swarm", arc::TspSolver::Solver{});
         allocator_ = std::make_unique<arc::GridAllocator>(*hgrid_, *tspSolver_);
     }
     void TearDown() override {
@@ -157,8 +154,8 @@ TEST_F(SwarmTest, CoordinatorExchangesGridIds) {
     arc::InMemorySwarmTransport transport2;
     arc::SwarmParams params;
 
-    arc::SwarmCoordinator coordinator1(1, 2, *hgrid_, *allocator_, transport1, data1, params);
-    arc::SwarmCoordinator coordinator2(2, 2, *hgrid_, *allocator_, transport2, data2, params);
+    arc::SwarmCoordinator coordinator1(1, 2, *hgrid_, *allocator_, transport1, data1, params, nullptr);
+    arc::SwarmCoordinator coordinator2(2, 2, *hgrid_, *allocator_, transport2, data2, params, nullptr);
 
     transport1.setDroneStateHandler([&](const arc::DroneState& state) {
         coordinator2.onDroneState(state);

@@ -1,8 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <memory>
-
 #include <base/iarc.h>
 #include <env/sdfmap.h>
 #include <explore/exploration/explorationfsm.h>
@@ -66,7 +63,7 @@ protected:
 
         const std::string tspDir = (std::filesystem::temp_directory_path() / "arc_exploration_tsp").string();
         std::filesystem::remove_all(tspDir);
-        tspSolver_ = std::make_unique<arc::TspSolver>(tspDir, "exploration");
+        tspSolver_ = std::make_unique<arc::TspSolver>(tspDir, "exploration", arc::TspSolver::Solver{});
 
         planner_ = std::make_unique<arc::FastPlanner>(node_, *map_, arc::FastPlannerOptions{});
 
@@ -75,7 +72,8 @@ protected:
         params.droneId = 1;
         params.droneNum = 1;
         manager_ = std::make_unique<arc::ExplorationManager>(
-            node_, *map_, *frontierManager_, *hgrid_, *viewNode_, *tspSolver_, *planner_, params);
+            node_, *map_, *frontierManager_, *hgrid_, *viewNode_, *tspSolver_, *planner_, params,
+            astarOptions, nullptr);
     }
     void TearDown() override {
         manager_.reset();
@@ -126,7 +124,7 @@ TEST_F(ExplorationTest, FsmStartsWaitsAndIdles) {
     arc::ExplorationFsmParams params;
     params.initWaitDuration = 2.0;
     params.idleDuration = 100.0;
-    arc::ExplorationFsm fsm(*manager_, params);
+    arc::ExplorationFsm fsm(*manager_, params, nullptr);
     arc::OdomState odom;
 
     fsm.tick(0.0, odom);

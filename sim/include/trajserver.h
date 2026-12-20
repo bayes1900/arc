@@ -13,16 +13,13 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
-#include <algorithm>
-#include <cmath>
 #include <deque>
-#include <vector>
 
 namespace arc {
 
 class TrajectoryServer {
 public:
-    explicit TrajectoryServer(rclcpp::Node::SharedPtr node)
+    TrajectoryServer(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         droneId_ = node_->declare_parameter<int>("drone_id", 1);
@@ -279,7 +276,7 @@ private:
     double lastTravelSampleTime_{-1.0};
     Eigen::Vector3d commandPosition_{Eigen::Vector3d::Zero()};
     LocalTrajectory trajectory_;
-    FovModel fov_;
+    FovModel fov_{FovParams()};
     std::deque<Eigen::Vector3d> travelTrajectory_;
 
     rclcpp::Subscription<arcmsgs::msg::SwarmTrajectory>::SharedPtr trajectorySub_;

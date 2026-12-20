@@ -1,7 +1,5 @@
 #pragma once
 
-#include <array>
-
 #include <base/iarc.h>
 #include <env/sdfmap.h>
 #include <explore/frontier/frontierdef.h>

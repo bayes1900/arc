@@ -90,7 +90,7 @@ public:
     }
 
 public:
-    uint8_t search(const Eigen::Vector3d& start, const Eigen::Vector3d& end, bool optimistic=true) {
+    uint8_t search(const Eigen::Vector3d& start, const Eigen::Vector3d& end, bool optimistic) {
         if (!isInBox_(end) ||
             !sdfmap_.params().isInMap(start) || !sdfmap_.params().isInMap(end)) {
             return AstarSearchStatus::OUTSIDE;

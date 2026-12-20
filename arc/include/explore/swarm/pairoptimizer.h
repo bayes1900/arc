@@ -6,9 +6,6 @@
 #include <explore/swarm/swarmdef.h>
 #include <explore/swarm/swarmstate.h>
 
-#include <algorithm>
-#include <unordered_set>
-
 namespace arc {
 
 enum class PairOptFailure : uint8_t {

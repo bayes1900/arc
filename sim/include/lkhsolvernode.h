@@ -6,14 +6,11 @@
 #include <arcmsgs/srv/solve_tsp.hpp>
 #include <rclcpp/rclcpp.hpp>
 
-#include <memory>
-#include <string>
-
 namespace arc {
 
 class LkhSolverNode {
 public:
-    explicit LkhSolverNode(rclcpp::Node::SharedPtr node)
+    LkhSolverNode(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         droneId_ = static_cast<int>(node_->declare_parameter<int>("drone_id", 1));

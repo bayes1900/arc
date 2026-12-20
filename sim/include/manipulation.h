@@ -1,52 +1,44 @@
 #pragma once
 
+#include <base/iarc.h>
 #include <base/ros.h>
 
-#include <manipulation/control/attitude.h>
 #include <manipulation/control/controller.h>
-#include <manipulation/safety/verifier.h>
-#include <manipulation/safety/safety.h>
-#include <manipulation/tasks/params.h>
+#include <manipulation/config/manipulation.h>
+#include <manipulation/control/verifier.h>
+#include <manipulation/control/safety.h>
+
 #include <manipulation/tasks/profile.h>
 #include <manipulation/tasks/factory.h>
 #include <manipulation/tasks/script.h>
-#include <manipulation/perception/map.h>
 #include <manipulation/wrench/actuator.h>
-#include <manipulation/wrench/dynamics.h>
+#include <manipulation/core/dynamics.h>
 #include <manipulation/wrench/estimator.h>
 #ifdef ARC_HAVE_WRENCH_MHE
 #include <manipulation/wrench/mhe.h>
 #endif
 
 #include <arcmsgs/msg/actuator_wrench.hpp>
-#include <arcmsgs/msg/attitude_command.hpp>
 #include <arcmsgs/msg/grasp_command.hpp>
 #include <arcmsgs/msg/grasp_state.hpp>
 #include <arcmsgs/msg/lio_status.hpp>
 #include <arcmsgs/msg/target_pose.hpp>
-#include <arcmsgs/msg/task_status.hpp>
 #include <arcmsgs/msg/uam_command.hpp>
 #include <arcmsgs/msg/wrench_estimate.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/bool.hpp>
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
 #include <cstdlib>
-#include <exception>
 #include <iterator>
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace arc {
 
 class ManipulationNode {
 public:
-    explicit ManipulationNode(rclcpp::Node::SharedPtr node)
+    ManipulationNode(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
     {
         loadParams_();
@@ -55,379 +47,79 @@ public:
 
 private:
     void loadParams_() {
-        controlRate_ = node_->declare_parameter<double>("control_rate", 100.0);
-        controlRate_ = std::max(controlRate_, 1.0);
-        controlDt_ = 1.0 / controlRate_;
-        maxControlStateAge_ = node_->declare_parameter<double>("max_control_state_age", 0.05);
-
-        targetTimeout_ = node_->declare_parameter<double>("target_timeout", 0.5);
-        minTargetZ_ = node_->declare_parameter<double>("min_target_z", 0.0);
-        baseFrame_ = node_->declare_parameter<std::string>("base_frame", "base_link");
-        worldFrame_ = node_->declare_parameter<std::string>("world_frame", "world");
-        lioStatusTopic_ = node_->declare_parameter<std::string>("lio_status_topic", "");
-        mass_ = node_->declare_parameter<double>("mass", 4.3);
-        hoverThrustScale_ = node_->declare_parameter<double>("hover_thrust_scale", 1.0);
-        doneMpcHold_ = node_->declare_parameter<bool>("done_mpc_hold", false);
-        loadTaskParams_();
-
-        jointNames_ = node_->declare_parameter<std::vector<std::string>>(
-            "joint_names",
-            std::vector<std::string>{
-                "arm_link1_yaw_joint",
-                "arm_link2_pitch_joint",
-                "arm_link3_pitch_joint",
-                "arm_link4_pitch_joint",
-            });
-
-        TaskControllerConfig config;
-        config.mass = mass_;
-        config.fullyAct.mass = mass_;
-        config.comOffset = Vec3d(
-            node_->declare_parameter<double>("com_offset_x", -0.0144),
-            node_->declare_parameter<double>("com_offset_y", 0.0),
-            node_->declare_parameter<double>("com_offset_z", -0.0438));
-
-        config.hoverThrustScale = hoverThrustScale_;
-        config.hoverPositionGain = node_->declare_parameter<double>("hover_position_gain", 4.0);
-        config.hoverVelocityGain = node_->declare_parameter<double>("hover_velocity_gain", 2.0);
-        config.hoverMaxAcceleration = node_->declare_parameter<double>("hover_max_acceleration", 6.0);
-        config.hoverAttitudeGain = node_->declare_parameter<double>("hover_attitude_gain", 10.0);
-        config.hoverRateGain = node_->declare_parameter<double>("hover_rate_gain", 3.0);
-        config.hoverHoldHome = node_->declare_parameter<bool>("hover_hold_home", false);
-        config.attitudeKi = node_->declare_parameter<double>("attitude_ki", 2.0);
-        config.attitudeIntegralLimit = node_->declare_parameter<double>("attitude_integral_limit", 2.0);
-        config.torqueBias = Vec3d(
-            node_->declare_parameter<double>("torque_bias_x", 0.0),
-            node_->declare_parameter<double>("torque_bias_y", 0.0),
-            node_->declare_parameter<double>("torque_bias_z", 0.0));
-        config.jointBias = Vec4d(
-            node_->declare_parameter<double>("joint_bias_0", 0.0),
-            node_->declare_parameter<double>("joint_bias_1", 0.0),
-            node_->declare_parameter<double>("joint_bias_2", 0.0),
-            node_->declare_parameter<double>("joint_bias_3", 0.0));
-        config.underact.jointBias = config.jointBias;
-        config.underact.jointMin = config.grasp.jointMin;
-        config.underact.jointMax = config.grasp.jointMax;
-        const std::vector<double> homeJoint = node_->declare_parameter<std::vector<double>>(
-            "arm_home_joint", std::vector<double>{0.0, -0.4, 0.8, -0.4});
-        for (size_t i = 0; i < 4 && i < homeJoint.size(); ++ i) {
-            config.grasp.defaultJoint[static_cast<int>(i)] = homeJoint[i];
+        const std::string configFile = node_->declare_parameter<std::string>("config_file", "");
+        if (configFile.empty()) {
+            throw std::runtime_error("grasp node config_file parameter is required");
         }
-        const std::string mpcBackend = node_->declare_parameter<std::string>("mpc_backend", "underact");
-        config.mpcBackend = (mpcBackend == "underact" || mpcBackend == "underactuated") ? MpcBackendKind::UnderAct
-            : MpcBackendKind::FullyAct;
-        config.underact.mass = mass_;
-        config.underact.controlDt = controlDt_;
-        config.underact.maxThrust = node_->declare_parameter<double>("max_thrust", 92.0);
-        config.underact.maxTorque = node_->declare_parameter<double>("max_torque", 10.0);
-        config.underact.maxTilt = node_->declare_parameter<double>("attitude_max_tilt", 0.45);
-        config.underact.maxAngularVelocity = node_->declare_parameter<double>("mpc_max_angular_velocity", 2.0);
-        config.underact.maxWarmStartAge = node_->declare_parameter<double>("max_warm_start_age", 0.1);
-        config.underact.warmStartTrajectory = node_->declare_parameter<bool>("warm_start_trajectory", true);
-        config.underact.maxShiftStages = node_->declare_parameter<int>("max_shift_stages", 16);
-        config.underact.maxConsecutiveFailures = node_->declare_parameter<int>("max_consecutive_solver_failures", 2);
-        config.underact.coldStartQpAfterFailure = node_->declare_parameter<bool>("qp_cold_start_after_failure", true);
-        warmUpEnabled_ = node_->declare_parameter<bool>("warmup_enabled", true);
-        warmUpInterval_ = node_->declare_parameter<double>("warmup_interval", 0.05);
-        warmUpMaxStateAge_ = node_->declare_parameter<double>("warmup_max_state_age", 0.1);
-        RCLCPP_INFO(node_->get_logger(), "mpc_backend=%s", mpcBackend.c_str());
-        config.minBaseHeight = node_->declare_parameter<double>("min_base_height", 0.3);
-        config.hoverHomeEnabled = node_->declare_parameter<bool>("hover_home_enabled", false);
-        config.hoverHome = Vec3d(
-            node_->declare_parameter<double>("hover_home_x", 0.0),
-            node_->declare_parameter<double>("hover_home_y", 0.0),
-            node_->declare_parameter<double>("hover_home_z", 0.0));
-        config.mpcRetryLimit = node_->declare_parameter<int>("mpc_retry_limit", 20);
-        config.recoveryTimeout = node_->declare_parameter<double>("recovery_timeout", 3.0);
-        config.graspOffset = misc::poseFromXyzRpy(
-            Vec3d(
-                node_->declare_parameter<double>("grasp_offset_x", 0.0),
-                node_->declare_parameter<double>("grasp_offset_y", 0.0),
-                node_->declare_parameter<double>("grasp_offset_z", 0.0)),
-            node_->declare_parameter<double>("grasp_roll", 0.0),
-            node_->declare_parameter<double>("__pi__tch", 0.0),
-            node_->declare_parameter<double>("grasp_yaw", 0.0));
-        config.preGraspOffset = node_->declare_parameter<double>("pre_grasp_offset", 0.12);
-        config.alignPositionTolerance = node_->declare_parameter<double>("align_position_tolerance", 0.015);
-        config.alignRotationTolerance = node_->declare_parameter<double>("align_rotation_tolerance", 0.035);
-        config.approachPositionTolerance = node_->declare_parameter<double>("approach_position_tolerance", 0.06);
-        config.approachRotationTolerance = node_->declare_parameter<double>("approach_rotation_tolerance", 0.2);
-        config.alignVerticalTolerance = node_->declare_parameter<double>("align_vertical_tolerance", 0.02);
-        config.approachVerticalTolerance = node_->declare_parameter<double>("approach_vertical_tolerance", 1.0);
-        config.toolPositionTolerance = node_->declare_parameter<double>("tool_position_tolerance", 0.02);
-        config.toolRotationTolerance = node_->declare_parameter<double>("tool_rotation_tolerance", 0.1);
-        config.toolGoalSnapDistance = node_->declare_parameter<double>("tool_goal_snap_distance", 0.0);
-        config.toolIntegralGain = node_->declare_parameter<double>("tool_integral_gain", 0.0);
-        config.toolIntegralLimit = node_->declare_parameter<double>("tool_integral_limit", 0.0);
-        config.toolIntegralAxisInTarget = profile_.hasIntegralAxisOverride
-            ? profile_.toolIntegralAxisInTarget
-            : taskParams_.toolIntegralAxis;
-        config.lockTargetYaw = node_->declare_parameter<bool>("lock_target_yaw", false);
-        config.maxTargetAge = node_->declare_parameter<double>("max_target_age", 0.15);
-        maxTargetAge_ = config.maxTargetAge;
-        config.baseFilterTau = node_->declare_parameter<double>("base_filter_tau", 0.0);
-        config.tracker.velocityGain = node_->declare_parameter<double>("tracker_velocity_gain", 0.3);
-        config.tracker.measurementVelocityGain = node_->declare_parameter<double>("tracker_measurement_velocity_gain", 0.0);
-        config.tracker.maxPredictionHorizon = node_->declare_parameter<double>("tracker_prediction_horizon", 0.1);
-        config.tracker.maxLinearVelocity = node_->declare_parameter<double>("tracker_max_linear_velocity", 1.0);
-        config.grasp.toolOffset = Vec3d(
-            node_->declare_parameter<double>("tool_offset_x", 0.0110),
-            node_->declare_parameter<double>("tool_offset_y", -0.0321),
-            node_->declare_parameter<double>("tool_offset_z", -0.1855));
-        config.jointSpeedScale = node_->declare_parameter<double>("joint_speed_scale", 1.0);
-        config.latchTargetFollowRate = node_->declare_parameter<double>("latch_target_follow_rate", 0.1);
-        config.taskTrajectory.referenceOmega = node_->declare_parameter<double>("task_reference_omega", 5.0);
-        config.taskTrajectory.maxLinearSpeed = node_->declare_parameter<double>("task_max_linear_speed", 0.25);
-        config.taskTrajectory.maxLinearAcceleration = node_->declare_parameter<double>("task_max_linear_acceleration", 0.5);
-        config.taskTrajectory.maxAngularSpeed = node_->declare_parameter<double>("task_max_angular_speed", 0.5);
-        config.taskTrajectory.baseReferenceOmega = node_->declare_parameter<double>("task_base_reference_omega", 3.0);
-        config.taskTrajectory.maxBaseLinearSpeed = node_->declare_parameter<double>("task_base_max_linear_speed", 0.25);
-        config.taskTrajectory.maxBaseLinearAcceleration = node_->declare_parameter<double>("task_base_max_linear_acceleration", 0.5);
-        config.taskTrajectory.baseYawReferenceOmega = node_->declare_parameter<double>("task_base_yaw_reference_omega", 3.0);
-        config.taskTrajectory.maxBaseYawSpeed = node_->declare_parameter<double>("task_base_max_yaw_speed", 0.5);
-        config.taskTrajectory.maxBaseYawAcceleration = node_->declare_parameter<double>("task_base_max_yaw_acceleration", 1.0);
-        config.underact.outputFilterGain = node_->declare_parameter<double>("output_filter_gain", 0.6);
-        config.underact.actuationLatency = node_->declare_parameter<double>("mpc_actuation_latency", 0.0);
-        const bool mapEnabled = node_->declare_parameter<bool>("map_enabled", false);
-        ObstacleMapConfig mapConfig;
-        mapConfig.cloudTopic = node_->declare_parameter<std::string>("map_cloud_topic", "");
-        mapConfig.worldFrame = worldFrame_;
-        mapConfig.updatePeriod = node_->declare_parameter<double>("map_update_period", 0.2);
-        mapConfig.maxCloudAge = node_->declare_parameter<double>("map_max_cloud_age", 0.5);
-        mapConfig.minRange = node_->declare_parameter<double>("map_min_range", 0.2);
-        mapConfig.maxRange = node_->declare_parameter<double>("map_max_range", 4.0);
-        mapConfig.minHeight = node_->declare_parameter<double>("map_min_height", -1.0);
-        mapConfig.maxHeight = node_->declare_parameter<double>("map_max_height", 2.5);
-        mapConfig.pointResolution = node_->declare_parameter<double>("map_point_resolution", 0.1);
-        mapConfig.maxPoints = node_->declare_parameter<int>("map_max_points", 2500);
-        config.obstacleAvoidanceEnabled = mapEnabled && !mapConfig.cloudTopic.empty();
-        config.avoidanceClearance = node_->declare_parameter<double>("avoidance_clearance", 0.35);
-        config.avoidanceBand = node_->declare_parameter<double>("avoidance_band", 1.5);
-        config.avoidanceReplanMargin = node_->declare_parameter<double>("avoidance_replan_margin", 0.25);
-        config.avoidanceBaseOffsetLimit = node_->declare_parameter<double>("avoidance_base_offset_limit", 0.3);
-        config.avoidanceExclusionRadius = node_->declare_parameter<double>("avoidance_exclusion_radius", 0.35);
-        loadArmDynamicsParams_();
-        for (int i = 0; i < 4; ++ i) {
-            armJointKp_[i] = node_->declare_parameter<double>(
-                "arm_joint" + std::to_string(i + 1) + "_kp", armJointKp_[i]);
-            armJointKd_[i] = node_->declare_parameter<double>(
-                "arm_joint" + std::to_string(i + 1) + "_kd", armJointKd_[i]);
+        config_ = ManipulationConfig::loadFile(configFile);
+        config_.robot.aircraftType = node_->declare_parameter<std::string>(
+            "aircraft_type", config_.robot.aircraftType);
+        config_.run.taskType = node_->declare_parameter<std::string>(
+            "task_type", config_.run.taskType);
+        const std::string lioStatusTopicOverride = node_->declare_parameter<std::string>(
+            "lio_status_topic", "");
+        if (!lioStatusTopicOverride.empty()) {
+            config_.run.lioStatusTopic = lioStatusTopicOverride;
         }
-        config.armDynamics = armDynamicsParams_;
-        config.armJointKp = armJointKp_;
-        config.armJointKd = armJointKd_;
-        config.armReactionGain = node_->declare_parameter<double>("arm_reaction_gain", 1.0);
-        config.armReactionCompensation = node_->declare_parameter<bool>("arm_reaction_enabled", true);
-        controller_ = std::make_unique<TaskController>(config);
+        config_.validate();
+        RCLCPP_INFO(node_->get_logger(), "manipulation config file=%s\n%s",
+            configFile.c_str(), config_.summary().c_str());
+
+        RCLCPP_INFO(node_->get_logger(), "aircraft_type=%s", config_.robot.aircraftType.c_str());
+
+        profile_ = TaskFactory::build(config_.run.taskType, config_.tasks);
+        if (config_.robot.aircraftType == "full_act") {
+            controller_ = std::make_unique<FullyActController>(config_);
+        } else {
+            controller_ = std::make_unique<UnderActController>(config_);
+        }
         if (!controller_->initialize()) {
-            RCLCPP_ERROR(node_->get_logger(), "grasp MPC initialization failed; hover only");
-        }
-        if (config.obstacleAvoidanceEnabled) {
-            try {
-                obstacleMap_ = std::make_unique<ObstacleMap>(node_, mapConfig);
-                controller_->setObstacleField(obstacleMap_.get());
-                RCLCPP_INFO(node_->get_logger(), "obstacle map enabled topic=%s", mapConfig.cloudTopic.c_str());
-            } catch (const std::exception& error) {
-                RCLCPP_ERROR(node_->get_logger(), "obstacle map disabled: %s", error.what());
-                controller_->setAvoidanceEnabled(false);
-            }
+            throw std::runtime_error("grasp MPC initialization failed");
         }
 
-        AttitudeControllerParams attitudeParams;
-        attitudeParams.maxTilt = config.underact.maxTilt;
-        attitudeParams.maxThrust = config.underact.maxThrust;
-        attitudeController_ = std::make_unique<AttitudeController>(attitudeParams);
-
-        payloadMass_ = node_->declare_parameter<double>("payload_mass", 0.05);
-        payloadCom_ = Vec3d(
-            node_->declare_parameter<double>("payload_com_x", 0.0),
-            node_->declare_parameter<double>("payload_com_y", 0.0),
-            node_->declare_parameter<double>("payload_com_z", 0.0));
-        wrenchParams_.enabled = node_->declare_parameter<bool>("wrench_est_enabled", false);
-        wrenchParams_.mass = mass_;
-        wrenchParams_.inertia = Vec3d(
-            node_->declare_parameter<double>("wrench_est_inertia_x", 0.07511),
-            node_->declare_parameter<double>("wrench_est_inertia_y", 0.09237),
-            node_->declare_parameter<double>("wrench_est_inertia_z", 0.12653));
-        wrenchParams_.velocityFilterTau = node_->declare_parameter<double>("wrench_est_velocity_filter_tau", 0.04);
-        wrenchParams_.forceFilterTau = node_->declare_parameter<double>("wrench_est_force_filter_tau", 0.08);
-        wrenchParams_.torqueFilterTau = node_->declare_parameter<double>("wrench_est_torque_filter_tau", 0.12);
-        wrenchParams_.calibDuration = node_->declare_parameter<double>("wrench_est_calib_duration", 1.0);
-        wrenchParams_.calibMaxLinearSpeed = node_->declare_parameter<double>("wrench_est_calib_max_linear_speed", 0.05);
-        wrenchParams_.calibMaxAngularSpeed = node_->declare_parameter<double>("wrench_est_calib_max_angular_speed", 0.2);
-        wrenchParams_.forceThreshold = node_->declare_parameter<double>("wrench_est_force_threshold", 0.3);
-        wrenchParams_.torqueThreshold = node_->declare_parameter<double>("wrench_est_torque_threshold", 0.03);
-        wrenchParams_.forceSteepness = node_->declare_parameter<double>("wrench_est_force_steepness", 2.0);
-        wrenchParams_.torqueSteepness = node_->declare_parameter<double>("wrench_est_torque_steepness", 2.0);
-        wrenchParams_.forceLimit = node_->declare_parameter<double>("wrench_est_force_limit", 10.0);
-        wrenchParams_.torqueLimit = node_->declare_parameter<double>("wrench_est_torque_limit", 2.0);
-        wrenchParams_.forceRateLimit = node_->declare_parameter<double>("wrench_est_force_rate_limit", 20.0);
-        wrenchParams_.torqueRateLimit = node_->declare_parameter<double>("wrench_est_torque_rate_limit", 5.0);
-        wrenchEstimator_.setParams(wrenchParams_);
-        jointBias_ = config.jointBias;
-        wrenchBackend_ = node_->declare_parameter<std::string>("wrench_est_backend", "analytic");
-        actuatorWrenchEnabled_ = node_->declare_parameter<bool>("actuator_wrench_enabled", false);
-        actuatorWrenchTopic_ = node_->declare_parameter<std::string>("actuator_wrench_topic", "actuator/wrench");
-        actuatorWrenchTimeout_ = node_->declare_parameter<double>("actuator_wrench_timeout", 0.05);
+        const WrenchConfig& wrench = config_.wrench;
+        wrenchEstimator_ = std::make_unique<WrenchEstimator>(
+            wrench, controller_->robotModel().totalMass(), config_.robot.gravity);
 #ifdef ARC_HAVE_WRENCH_MHE
-        wrenchMheParams_.armDynamics = armDynamicsParams_;
-        wrenchMheParams_.comOffset = config.comOffset;
-        wrenchMheParams_.maxSolveTimeMs = node_->declare_parameter<double>("wrench_mhe_max_solve_time_ms", 20.0);
-        wrenchMheParams_.maxConsecutiveFailures = node_->declare_parameter<int>("wrench_mhe_max_failures", 5);
-        wrenchMheParams_.covarianceAdaptive = node_->declare_parameter<bool>("wrench_mhe_covariance_adaptive", true);
-        wrenchMheParams_.initialForceVariance = node_->declare_parameter<double>(
-            "wrench_mhe_initial_force_variance", wrenchMheParams_.initialForceVariance);
-        wrenchMheParams_.initialTorqueVariance = node_->declare_parameter<double>(
-            "wrench_mhe_initial_torque_variance", wrenchMheParams_.initialTorqueVariance);
-        wrenchMheParams_.processForceStd = node_->declare_parameter<double>(
-            "wrench_mhe_process_force_std", wrenchMheParams_.processForceStd);
-        wrenchMheParams_.processTorqueStd = node_->declare_parameter<double>(
-            "wrench_mhe_process_torque_std", wrenchMheParams_.processTorqueStd);
-        wrenchMheParams_.measurementForceStd = node_->declare_parameter<double>(
-            "wrench_mhe_measurement_force_std", wrenchMheParams_.measurementForceStd);
-        wrenchMheParams_.measurementOmegaStd = node_->declare_parameter<double>(
-            "wrench_mhe_measurement_omega_std", wrenchMheParams_.measurementOmegaStd);
-        wrenchMheParams_.arrivalVarianceMin = node_->declare_parameter<double>(
-            "wrench_mhe_arrival_variance_min", wrenchMheParams_.arrivalVarianceMin);
-        wrenchMheParams_.arrivalVarianceMax = node_->declare_parameter<double>(
-            "wrench_mhe_arrival_variance_max", wrenchMheParams_.arrivalVarianceMax);
-        if (wrenchParams_.enabled && wrenchBackend_ == "mhe") {
-            mheEstimator_ = std::make_unique<MheWrenchEstimator>(wrenchMheParams_);
+        if (wrench.enabled && wrench.backend == "mhe") {
+            mheEstimator_ = std::make_unique<MheWrenchEstimator>(
+                wrench, controller_->robotModel());
             if (!mheEstimator_->initialize()) {
-                RCLCPP_ERROR(node_->get_logger(), "wrench MHE solver unavailable, falling back to analytic estimator");
-                mheEstimator_.reset();
-            } else {
-                RCLCPP_INFO(node_->get_logger(), "wrench MHE estimator enabled");
+                throw std::runtime_error("wrench MHE solver initialization failed");
             }
+            RCLCPP_INFO(node_->get_logger(), "wrench MHE estimator enabled");
         }
 #else
-        if (wrenchParams_.enabled && wrenchBackend_ == "mhe") {
-            RCLCPP_WARN(node_->get_logger(), "wrench_est_backend=mhe but the MHE solver is not built, using analytic estimator");
-            wrenchBackend_ = "analytic";
+        if (wrench.enabled && wrench.backend == "mhe") {
+            throw std::runtime_error("wrench.backend=mhe requested but MHE solver is not built");
         }
 #endif
         taskScript_ = std::make_unique<TaskScript>(std::move(profile_.skills), profile_.scriptConfig);
-
-        GraspVerifierConfig verifierConfig;
-        verifierConfig.closedPosition = taskParams_.gripperClosedPosition;
-        verifierConfig.stableDuration = node_->declare_parameter<double>("verify_stable_duration", 0.2);
-        verifierConfig.minEffort = node_->declare_parameter<double>("verify_min_effort", 0.0);
-        verifierConfig.requireEffort = node_->declare_parameter<bool>("verify_require_effort", false);
-        verifierConfig.minObjectRise = node_->declare_parameter<double>("verify_min_object_rise", 0.02);
-        verifier_ = std::make_unique<GraspVerifier>(verifierConfig);
-
-        SafetyConfig safetyConfig;
-        safetyConfig.maxTilt = node_->declare_parameter<double>("max_tilt", 0.5);
-        safetyConfig.odomTimeout = node_->declare_parameter<double>("odom_timeout", 0.05);
-        safetyConfig.jointTimeout = node_->declare_parameter<double>("joint_timeout", 0.05);
-        safetyConfig.maxTargetAge = maxTargetAge_;
-        safetyConfig.maxSolveTimeMs = node_->declare_parameter<double>("max_solve_time_ms", 20.0);
-        safetyConfig.solverHoldFailures = node_->declare_parameter<int>("solver_hold_failures", 2);
-        safetyConfig.maxSolverFailures = node_->declare_parameter<int>("max_solver_failures", 5);
-        safetyConfig.maxRecoveryEpisodes = node_->declare_parameter<int>("max_solver_recoveries", 3);
-        safetyConfig.lioHoldTimeout = node_->declare_parameter<double>("lio_hold_timeout", 0.3);
-        safetyConfig.lioAbortTimeout = node_->declare_parameter<double>("lio_abort_timeout", 5.0);
-        safetyConfig.clearanceHoldThreshold = node_->declare_parameter<double>("safety_clearance_hold", 0.06);
-        safetyMonitor_ = std::make_unique<SafetyMonitor>(safetyConfig, config.grasp);
+        verifier_ = std::make_unique<ObjectVerifier>(profile_.gripper, profile_.verify);
+        safetyMonitor_ = std::make_unique<SafetyMonitor>(
+            config_.safety, controller_->robotModel(), config_.controller.goal);
     }
-    void loadTaskParams_() {
-        const auto declareVec3 = [this](const std::string& name, const Vec3d& fallback) {
-            const std::vector<double> values = node_->declare_parameter<std::vector<double>>(
-                name, std::vector<double>{fallback.x(), fallback.y(), fallback.z()});
-            if (values.size() != 3) {
-                return fallback;
-            }
-            return Vec3d(values[0], values[1], values[2]);
-        };
-        taskStatusTopic_ = node_->declare_parameter<std::string>("task_status_topic", "sim/task_status");
-        taskParams_.gripperOpen = node_->declare_parameter<double>("gripper_open", 1.0);
-        taskParams_.gripperClosed = node_->declare_parameter<double>("gripper_closed", 0.0);
-        taskParams_.gripperClosedPosition = node_->declare_parameter<double>("gripper_closed_position", 0.01);
-        taskParams_.grasp.preGrasp = node_->declare_parameter<bool>("pre_grasp", true);
-        taskParams_.grasp.targetStableDuration = node_->declare_parameter<double>("target_stable_duration", 0.3);
-        taskParams_.grasp.targetLostTimeout = node_->declare_parameter<double>("target_lost_timeout", 0.5);
-        taskParams_.grasp.approachTimeout = node_->declare_parameter<double>("approach_timeout", 10.0);
-        taskParams_.grasp.alignTimeout = node_->declare_parameter<double>("align_timeout", 5.0);
-        taskParams_.grasp.alignStableDuration = node_->declare_parameter<double>("align_stable_duration", 0.2);
-        taskParams_.grasp.closeTimeout = node_->declare_parameter<double>("close_timeout", 1.0);
-        taskParams_.grasp.liftDuration = node_->declare_parameter<double>("lift_duration", 1.0);
-        taskParams_.grasp.minLiftDuration = node_->declare_parameter<double>("min_lift_duration", 0.3);
-        taskParams_.grasp.verifyTimeout = node_->declare_parameter<double>("verify_timeout", 1.5);
-        taskParams_.grasp.placeDuration = node_->declare_parameter<double>("place_duration", 1.0);
-        taskParams_.grasp.retreatDuration = node_->declare_parameter<double>("retreat_duration", 1.0);
-        taskParams_.grasp.liftHeight = node_->declare_parameter<double>("lift_height", 0.05);
-        taskParams_.grasp.maxRetries = node_->declare_parameter<int>("max_retries", 3);
-        ToolTaskParams& tool = taskParams_.tool;
-        tool.reachOffset = node_->declare_parameter<double>("tool_reach_offset", 0.25);
-        tool.reachStableDuration = node_->declare_parameter<double>("tool_reach_stable_duration", 0.15);
-        tool.reachTimeout = node_->declare_parameter<double>("tool_reach_timeout", 10.0);
-        tool.contactDepth = node_->declare_parameter<double>("tool_contact_depth", 0.02);
-        tool.contactDuration = node_->declare_parameter<double>("tool_contact_duration", 0.5);
-        tool.contactStableDuration = node_->declare_parameter<double>("tool_contact_stable_duration", 0.1);
-        tool.contactHoldDuration = node_->declare_parameter<double>("tool_contact_hold_duration", 0.4);
-        tool.contactTimeout = node_->declare_parameter<double>("tool_contact_timeout", 6.0);
-        tool.contactAlongTolerance = node_->declare_parameter<double>("tool_contact_along_tolerance", 0.006);
-        tool.contactLateralTolerance = node_->declare_parameter<double>("tool_contact_lateral_tolerance", 0.025);
-        tool.contactRotationTolerance = node_->declare_parameter<double>("tool_contact_rotation_tolerance", 0.1);
-        tool.contactUseTaskSuccess = node_->declare_parameter<bool>("tool_contact_use_task_success", false);
-        tool.retreatDistance = node_->declare_parameter<double>("tool_retreat_distance", 0.25);
-        tool.retreatDuration = node_->declare_parameter<double>("tool_retreat_duration", 1.0);
-        tool.targetLostTimeout = node_->declare_parameter<double>("tool_target_lost_timeout", 0.5);
-        tool.pullLeverStartOffset = declareVec3("pull_lever_start_offset", Vec3d(0.0, 0.10, -0.09));
-        tool.pullLeverDirection = declareVec3("pull_lever_direction", Vec3d(0.0, -1.0, -0.4));
-        tool.pullLeverDistance = node_->declare_parameter<double>("pull_lever_distance", 0.30);
-        tool.pullLeverDuration = node_->declare_parameter<double>("pull_lever_duration", 3.0);
-        tool.pullLeverTimeout = node_->declare_parameter<double>("pull_lever_timeout", 12.0);
-        tool.pushSliderStartOffset = declareVec3("push_slider_start_offset", Vec3d(0.057, 0.0, -0.01));
-        tool.pushSliderDirection = declareVec3("push_slider_direction", Vec3d(-1.0, 0.0, 0.0));
-        tool.pushSliderDistance = node_->declare_parameter<double>("push_slider_distance", 1.02);
-        tool.pushSliderDuration = node_->declare_parameter<double>("push_slider_duration", 7.0);
-        tool.pushSliderTimeout = node_->declare_parameter<double>("push_slider_timeout", 15.0);
-        taskParams_.toolIntegralAxis = declareVec3("tool_integral_axis", Vec3d(0.0, 0.0, -1.0));
-        taskParams_.pushSliderIntegralAxis = declareVec3("push_slider_integral_axis", Vec3d(-1.0, 0.0, 0.0));
-        const std::string taskType = node_->declare_parameter<std::string>("task_type", "grasp");
-        profile_ = TaskFactory::build(taskType, taskParams_);
-        if (!taskType.empty() && profile_.name != taskType) {
-            RCLCPP_WARN(node_->get_logger(), "unknown task_type=%s, falling back to grasp", taskType.c_str());
+    void updatePayloadState_(bool objectSecured) {
+        if (objectSecured && !payloadActive_) {
+            controller_->setPayload(config_.robot.arm.payloadMass);
+            payloadActive_ = true;
+        } else if (payloadActive_ && std::isfinite(state_.gripper)
+            && state_.gripper > config_.tasks.gripper.closedPosition) {
+            controller_->setPayload(0.0);
+            payloadActive_ = false;
         }
-    }
-    void loadArmDynamicsParams_() {
-        for (int i = 0; i < 4; ++ i) {
-            const std::string prefix = "arm_link" + std::to_string(i + 1);
-            ArmLinkParams& link = armDynamicsParams_.links[i];
-            link.mass = node_->declare_parameter<double>(prefix + "_mass", link.mass);
-            link.com = Vec3d(
-                node_->declare_parameter<double>(prefix + "_com_x", link.com.x()),
-                node_->declare_parameter<double>(prefix + "_com_y", link.com.y()),
-                node_->declare_parameter<double>(prefix + "_com_z", link.com.z()));
-            link.inertia = Vec3d(
-                node_->declare_parameter<double>(prefix + "_inertia_x", link.inertia.x()),
-                node_->declare_parameter<double>(prefix + "_inertia_y", link.inertia.y()),
-                node_->declare_parameter<double>(prefix + "_inertia_z", link.inertia.z()));
-            armDynamicsParams_.viscousFriction[i] = node_->declare_parameter<double>(
-                "arm_joint" + std::to_string(i + 1) + "_viscous_friction",
-                armDynamicsParams_.viscousFriction[i]);
-            armDynamicsParams_.coulombFriction[i] = node_->declare_parameter<double>(
-                "arm_joint" + std::to_string(i + 1) + "_coulomb_friction",
-                armDynamicsParams_.coulombFriction[i]);
-        }
-        armDynamicsParams_.coulombEpsilon = node_->declare_parameter<double>(
-            "arm_joint_coulomb_epsilon", armDynamicsParams_.coulombEpsilon);
-        armDynamicsParams_.gravityWorld = Vec3d(
-            node_->declare_parameter<double>("gravity_x", 0.0),
-            node_->declare_parameter<double>("gravity_y", 0.0),
-            node_->declare_parameter<double>("gravity_z", -9.81));
     }
     void initRos_() {
-        const bool syncedPoll = profile_.controlMode == TaskControlMode::SyncedPoll;
-        const size_t odomQueueDepth = syncedPoll ? 2 : 20;
-        const size_t jointQueueDepth = syncedPoll ? 2 : 50;
+        const std::string imuTopic = node_->declare_parameter<std::string>("imu_topic", "sensor/imu_1");
         odomSub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
-            "odom_world", odomQueueDepth,
+            "odom_world", 20,
             [this](const nav_msgs::msg::Odometry::SharedPtr msg) { onOdom_(msg); });
         jointSub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
-            "joint_states", jointQueueDepth,
+            "joint_states", 50,
             [this](const sensor_msgs::msg::JointState::SharedPtr msg) { onJoint_(msg); });
+        imuSub_ = node_->create_subscription<sensor_msgs::msg::Imu>(
+            imuTopic, 200,
+            [this](const sensor_msgs::msg::Imu::SharedPtr msg) { onImu_(msg); });
         targetSub_ = node_->create_subscription<arcmsgs::msg::TargetPose>(
             "perception/object_pose", 10,
             [this](const arcmsgs::msg::TargetPose::SharedPtr msg) { onTarget_(msg); });
@@ -437,19 +129,14 @@ private:
         estopSub_ = node_->create_subscription<std_msgs::msg::Bool>(
             "safety/estop", 10,
             [this](const std_msgs::msg::Bool::SharedPtr msg) { emergencyStop_ = msg->data; });
-        if (actuatorWrenchEnabled_) {
+        if (config_.wrench.actuatorEnabled) {
             actuatorWrenchSub_ = node_->create_subscription<arcmsgs::msg::ActuatorWrench>(
-                actuatorWrenchTopic_, 10,
+                config_.wrench.actuatorTopic, 10,
                 [this](const arcmsgs::msg::ActuatorWrench::SharedPtr msg) { onActuatorWrench_(msg); });
         }
-        if (profile_.usesTaskStatus && !taskStatusTopic_.empty()) {
-            taskStatusSub_ = node_->create_subscription<arcmsgs::msg::TaskStatus>(
-                taskStatusTopic_, 10,
-                [this](const arcmsgs::msg::TaskStatus::SharedPtr msg) { onTaskStatus_(msg); });
-        }
-        if (!lioStatusTopic_.empty()) {
+        if (!config_.run.lioStatusTopic.empty()) {
             lioStatusSub_ = node_->create_subscription<arcmsgs::msg::LioStatus>(
-                lioStatusTopic_, 10,
+                config_.run.lioStatusTopic, 10,
                 [this](const arcmsgs::msg::LioStatus::SharedPtr msg) {
                     onLioStatus_(msg);
                 });
@@ -457,29 +144,22 @@ private:
         }
 
         uamCommandPub_ = node_->create_publisher<arcmsgs::msg::UamCommand>("control/uam_cmd", 10);
-        attitudeCommandPub_ = node_->create_publisher<arcmsgs::msg::AttitudeCommand>("control/attitude_cmd", 10);
         statePub_ = node_->create_publisher<arcmsgs::msg::GraspState>("grasp/state", 10);
         eePosePub_ = node_->create_publisher<geometry_msgs::msg::PoseStamped>("grasp/ee_pose", 10);
         wrenchEstPub_ = node_->create_publisher<arcmsgs::msg::WrenchEstimate>("grasp/wrench", 10);
 
-        if (syncedPoll) {
-            const double pollRate = std::max(controlRate_, 200.0);
-            controlTimer_ = node_->create_wall_timer(
-                std::chrono::duration<double>(1.0 / pollRate), [this]() { tryControlNow_(); });
-        } else {
-            controlTimer_ = node_->create_wall_timer(
-                std::chrono::duration<double>(controlDt_), [this]() { controlTimerCallback_(); });
-        }
+        controlTimer_ = node_->create_wall_timer(
+            std::chrono::duration<double>(1.0 / config_.run.controlRate),
+            [this]() { controlTimerCallback_(); });
     }
-    void onTaskStatus_(const arcmsgs::msg::TaskStatus::SharedPtr msg) {
-        if (msg->success && msg->task == profile_.name) {
-            taskSuccessLatched_ = true;
+    double stampOrNow_(const builtin_interfaces::msg::Time& stamp) const {
+        if (stamp.sec == 0 && stamp.nanosec == 0) {
+            return node_->now().seconds();
         }
+        return rclcpp::Time(stamp).seconds();
     }
     void onActuatorWrench_(const arcmsgs::msg::ActuatorWrench::SharedPtr msg) {
-        const double fallback = node_->now().seconds();
-        const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0
-            ? rclcpp::Time(msg->header.stamp).seconds() : fallback;
+        const double stamp = stampOrNow_(msg->header.stamp);
         ActuatorWrenchSample sample;
         sample.forceWorld = Vec3d(
             msg->force_world.x, msg->force_world.y, msg->force_world.z);
@@ -488,6 +168,19 @@ private:
         sample.stamp = stamp;
         sample.valid = sample.forceWorld.allFinite() && sample.torqueBody.allFinite();
         actuatorWrenchSource_.update(sample);
+    }
+    void onImu_(const sensor_msgs::msg::Imu::SharedPtr msg) {
+        const auto& linear = msg->linear_acceleration;
+        const auto& angular = msg->angular_velocity;
+        const Vec3d specificForce(linear.x, linear.y, linear.z);
+        const Vec3d angularVelocity(angular.x, angular.y, angular.z);
+        if (!specificForce.allFinite() || !angularVelocity.allFinite()) {
+            return;
+        }
+        imuSpecificForceBody_ = specificForce;
+        imuAngularVelocityBody_ = angularVelocity;
+        lastImuStamp_ = node_->now().seconds();
+        hasImu_ = true;
     }
     void onOdom_(const nav_msgs::msg::Odometry::SharedPtr msg) {
         const auto& pose = msg->pose.pose;
@@ -506,8 +199,8 @@ private:
         state_.orientation = orientation;
         state_.velocity = velocity;
         state_.angularVelocity = angularVelocity;
-        state_.stamp = rclcpp::Time(msg->header.stamp).seconds();
-        lastOdomStamp_ = state_.stamp > 0.0 ? state_.stamp : node_->now().seconds();
+        state_.stamp = stampOrNow_(msg->header.stamp);
+        lastOdomReceipt_ = node_->now().seconds();
         hasOdom_ = true;
         if (latencyTrace_ && (++ latencyStateCount_ % 10 == 0)) {
             const double receiveTime = node_->now().seconds();
@@ -522,80 +215,68 @@ private:
         lioStatusReason_ = msg->reason;
     }
     void onJoint_(const sensor_msgs::msg::JointState::SharedPtr msg) {
-        jointStamp_ = rclcpp::Time(msg->header.stamp).seconds();
-        for (size_t i = 0; i < jointNames_.size() && i < 4; ++ i) {
-            const auto it = std::find(msg->name.begin(), msg->name.end(), jointNames_[i]);
+        Vec4d jointPosition = state_.jointPosition;
+        Vec4d jointVelocity = state_.jointVelocity;
+        bool armComplete = true;
+        const auto& jointNames = controller_->robotModel().jointNames();
+        for (size_t i = 0; i < jointNames.size() && i < 4; ++ i) {
+            const auto it = std::find(msg->name.begin(), msg->name.end(), jointNames[i]);
+            if (it == msg->name.end()) {
+                armComplete = false;
+                continue;
+            }
+            const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), it));
+            if (index >= msg->position.size() || !std::isfinite(msg->position[index])) {
+                armComplete = false;
+                continue;
+            }
+            jointPosition[static_cast<int>(i)] = msg->position[index];
+            if (index < msg->velocity.size() && std::isfinite(msg->velocity[index])) {
+                jointVelocity[static_cast<int>(i)] = msg->velocity[index];
+            }
+        }
+
+        double gripperSum = 0.0;
+        double effortSum = 0.0;
+        int gripperCount = 0;
+        int effortCount = 0;
+        const char* gripperNames[] = {"arm_lfinger_joint", "arm_rfinger_joint"};
+        for (const char* name : gripperNames) {
+            const auto it = std::find(msg->name.begin(), msg->name.end(), name);
             if (it == msg->name.end()) {
                 continue;
             }
             const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), it));
             if (index < msg->position.size() && std::isfinite(msg->position[index])) {
-                state_.jointPosition[static_cast<int>(i)] = msg->position[index];
-            }
-            if (index < msg->velocity.size() && std::isfinite(msg->velocity[index])) {
-                state_.jointVelocity[static_cast<int>(i)] = msg->velocity[index];
-            }
-        }
-
-        const auto left = std::find(msg->name.begin(), msg->name.end(), "arm_lfinger_joint");
-        const auto right = std::find(msg->name.begin(), msg->name.end(), "arm_rfinger_joint");
-        double gripperSum = 0.0;
-        double effortSum = 0.0;
-        int gripperCount = 0;
-        if (left != msg->name.end()) {
-            const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), left));
-            if (index < msg->position.size() && std::isfinite(msg->position[index])) {
                 gripperSum += msg->position[index]; ++ gripperCount;
             }
             if (index < msg->effort.size() && std::isfinite(msg->effort[index])) {
-                effortSum += msg->effort[index];
-            }
-        }
-        if (right != msg->name.end()) {
-            const size_t index = static_cast<size_t>(std::distance(msg->name.begin(), right));
-            if (index < msg->position.size() && std::isfinite(msg->position[index])) {
-                gripperSum += msg->position[index]; ++ gripperCount;
-            }
-            if (index < msg->effort.size() && std::isfinite(msg->effort[index])) {
-                effortSum += msg->effort[index];
+                effortSum += msg->effort[index]; ++ effortCount;
             }
         }
         if (gripperCount > 0) {
             state_.gripper = gripperSum / static_cast<double>(gripperCount);
-            gripperEffort_ = effortSum / static_cast<double>(gripperCount);
         }
-        lastJointStamp_ = node_->now().seconds();
-        hasJoint_ = true;
-    }
-    void tryControlNow_() {
-        if (!hasOdom_ || !hasJoint_) {
-            return;
+        if (effortCount > 0) {
+            gripperEffort_ = effortSum / static_cast<double>(effortCount);
         }
-        const double now = node_->now().seconds();
-        if (now > state_.stamp && now - state_.stamp > maxControlStateAge_) {
-            return;
+        if (armComplete) {
+            state_.jointPosition = jointPosition;
+            state_.jointVelocity = jointVelocity;
+            lastJointStamp_ = node_->now().seconds();
+            hasJoint_ = true;
         }
-        if (now > jointStamp_ && now - jointStamp_ > maxControlStateAge_) {
-            return;
-        }
-        if (std::abs(state_.stamp - jointStamp_) > 0.03) {
-            return;
-        }
-        if (lastControlStamp_ > 0.0 && state_.stamp <= lastControlStamp_ + 1e-6) {
-            return;
-        }
-        controlTimerCallback_();
     }
     void onTarget_(const arcmsgs::msg::TargetPose::SharedPtr msg) {
         const double now = node_->now().seconds();
         const std::string& frameId = msg->header.frame_id;
-        const bool isBaseFrame = frameId == baseFrame_;
-        const bool isWorldFrame = frameId == worldFrame_;
+        const bool isBaseFrame = frameId == config_.run.baseFrame;
+        const bool isWorldFrame = frameId == config_.run.worldFrame;
         if (!isBaseFrame && !isWorldFrame) { ++ frameMismatchCount_;
             RCLCPP_WARN_THROTTLE(
                 node_->get_logger(), *node_->get_clock(), 2000,
                 "reject target frame=%s expected=%s/%s total=%d",
-                frameId.c_str(), baseFrame_.c_str(), worldFrame_.c_str(),
+                frameId.c_str(), config_.run.baseFrame.c_str(), config_.run.worldFrame.c_str(),
                 frameMismatchCount_);
             targetReceived_ = false;
             return;
@@ -604,133 +285,100 @@ private:
             targetReceived_ = false;
             return;
         }
-        const double stamp = msg->header.stamp.sec > 0 || msg->header.stamp.nanosec > 0 ? rclcpp::Time(msg->header.stamp).seconds() : now;
+        const double stamp = stampOrNow_(msg->header.stamp);
+        if (!std::isfinite(stamp)) {
+            targetReceived_ = false;
+            return;
+        }
+        if (lastTarget_.stamp > 0.0 && stamp <= lastTarget_.stamp + 1e-6) {
+            return;
+        }
+        submitTarget_(parseTarget_(*msg, now, isBaseFrame, stamp), now, isBaseFrame);
+    }
+    TaskTarget parseTarget_(const arcmsgs::msg::TargetPose& msg, double now, bool isBaseFrame, double stamp) const {
         TaskTarget target;
         target.stamp = stamp;
-        target.targetId = msg->target_id;
-        target.pose = misc::poseFromXyzQuaternion(
-            Vec3d(msg->pose.position.x, msg->pose.position.y, msg->pose.position.z),
-            Eigen::Quaterniond(msg->pose.orientation.w, msg->pose.orientation.x, msg->pose.orientation.y, msg->pose.orientation.z).normalized());
-        target.linearVelocity = Vec3d(msg->twist.linear.x, msg->twist.linear.y, msg->twist.linear.z);
-        target.angularVelocity = Vec3d(msg->twist.angular.x, msg->twist.angular.y, msg->twist.angular.z);
-        target.age = std::max(msg->age_s, now - stamp);
+        const Vec3d position(
+            msg.pose.position.x, msg.pose.position.y, msg.pose.position.z);
+        const Eigen::Quaterniond rawOrientation(
+            msg.pose.orientation.w, msg.pose.orientation.x,
+            msg.pose.orientation.y, msg.pose.orientation.z);
+        const Vec3d linearVelocity(msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z);
+        const Vec3d angularVelocity(msg.twist.angular.x, msg.twist.angular.y, msg.twist.angular.z);
+        const bool poseFinite = position.allFinite() && rawOrientation.coeffs().allFinite()
+            && rawOrientation.squaredNorm() > 1e-6;
+        const bool twistFinite = linearVelocity.allFinite() && angularVelocity.allFinite();
+        const double rawAge = std::max(msg.age_s, now - stamp);
+        const bool ageFinite = std::isfinite(rawAge);
+        target.age = ageFinite ? std::max(0.0, rawAge) : 0.0;
+        target.pose = poseFinite ? misc::poseFromXyzQuaternion(position, rawOrientation) : Eigen::Isometry3d::Identity();
+        target.linearVelocity = twistFinite ? linearVelocity : Vec3d::Zero();
+        target.angularVelocity = twistFinite ? angularVelocity : Vec3d::Zero();
 
-        bool valid = msg->valid;
+        bool valid = msg.valid && poseFinite && twistFinite && ageFinite;
         double targetWorldZ = target.pose.translation().z();
-        if (isBaseFrame) {
+        if (isBaseFrame && poseFinite) {
             const Mat3d rotation = state_.orientation.toRotationMatrix();
             targetWorldZ = (state_.position + rotation * target.pose.translation()).z();
         }
-        const bool aboveMinZ = targetWorldZ >= minTargetZ_;
-        valid = valid && aboveMinZ;
-        if (msg->valid && aboveMinZ) {
-            targetWasHigh_ = true;
-        } else if (msg->valid && targetWasHigh_ && !aboveMinZ) {
-            targetWasHigh_ = false;
-            if (taskScript_ != nullptr) {
-                const TaskState taskState = taskScript_->state();
-                if (taskState != TaskState::IDLE && taskState != TaskState::DONE && taskState != TaskState::ABORT) {
-                    taskScript_->abort(now, TaskResult::FATAL, "object dropped");
-                }
-            }
-        }
-        target.valid = valid;
-
-        lastTarget_ = target;
-        lastTargetStamp_ = now;
-        if (isBaseFrame) {
+        target.valid = valid && targetWorldZ >= config_.run.minTargetZ;
+        return target;
+    }
+    void submitTarget_(const TaskTarget& target, double now, bool isBaseFrame) {
+        TaskTarget worldTarget = target;
+        if (isBaseFrame && target.valid) {
             const Mat3d rotation = state_.orientation.toRotationMatrix();
-            lastTargetWorld_ = target;
-            lastTargetWorld_.pose.translation() = state_.position + rotation * target.pose.translation();
-            lastTargetWorld_.pose.linear() = rotation * target.pose.linear();
-        } else {
-            lastTargetWorld_ = target;
+            worldTarget = TaskTarget::fromBaseFrame(
+                target, state_.position, rotation, state_.velocity,
+                rotation * state_.angularVelocity, now);
+            worldTarget.age = target.age;
         }
-        if (msg->valid) {
-            lastTargetYaw_ = misc::rpyFromQuaternion(Eigen::Quaterniond(target.pose.linear()))[2];
-        }
-        targetReceived_ = target.valid;
-
-        if (controller_ != nullptr) {
-            if (isBaseFrame) {
-                controller_->setTargetBase(target);
-            } else {
-                controller_->setTarget(target, now);
+        if (target.valid) {
+            const bool accepted = isBaseFrame
+                ? controller_->setTargetBase(target)
+                : controller_->setTarget(target, now);
+            if (!accepted) {
+                return;
             }
+            lastTarget_ = target;
+            lastTargetWorld_ = worldTarget;
+            targetReceived_ = true;
+            return;
         }
+        TaskTarget invalid = target;
+        invalid.valid = false;
+        if (isBaseFrame) {
+            controller_->setTargetBase(invalid);
+        } else {
+            controller_->setTarget(invalid, now);
+        }
+        if (lastTarget_.stamp <= 0.0) {
+            lastTarget_ = target;
+        }
+        lastTarget_.valid = false;
+        targetReceived_ = false;
     }
     void onCommand_(const arcmsgs::msg::GraspCommand::SharedPtr msg) {
         const double now = node_->now().seconds();
         switch (msg->command) {
             case arcmsgs::msg::GraspCommand::COMMAND_START: {
-                targetWasHigh_ = false;
-                taskSuccessLatched_ = false;
                 taskScript_->start(msg->target_id, now);
-                if (verifier_ != nullptr) {
-                    verifier_->reset();
-                }
-                if (safetyMonitor_ != nullptr) {
-                    safetyMonitor_->reset();
-                }
+                resetRuntimeState_();
                 break;
             }
             case arcmsgs::msg::GraspCommand::COMMAND_RETRY: {
-                taskSuccessLatched_ = false;
                 taskScript_->retry(now);
-                if (verifier_ != nullptr) {
-                    verifier_->reset();
-                }
-                if (safetyMonitor_ != nullptr) {
-                    safetyMonitor_->reset();
-                }
+                resetRuntimeState_();
                 break;
             }
             case arcmsgs::msg::GraspCommand::COMMAND_ABORT: {
-                taskSuccessLatched_ = false;
-                taskScript_->abort(now, TaskResult::RETRYABLE, "operator abort");
-                wrenchEstimator_.reset();
-                actuatorWrenchSource_.reset();
-#ifdef ARC_HAVE_WRENCH_MHE
-                if (mheEstimator_) {
-                    mheEstimator_->reset();
-                }
-#endif
-                hasLastUamCommand_ = false;
-                if (verifier_ != nullptr) {
-                    verifier_->reset();
-                }
-                if (controller_ != nullptr) {
-                    controller_->reset();
-                    controller_->clearPayload();
-                }
-                if (safetyMonitor_ != nullptr) {
-                    safetyMonitor_->reset();
-                }
-                payloadActive_ = false;
+                taskScript_->abort(TaskResult::RETRYABLE, "operator abort");
+                resetRuntimeState_();
                 break;
             }
             case arcmsgs::msg::GraspCommand::COMMAND_HOME: {
-                taskSuccessLatched_ = false;
                 taskScript_->reset(now);
-                wrenchEstimator_.reset();
-                actuatorWrenchSource_.reset();
-#ifdef ARC_HAVE_WRENCH_MHE
-                if (mheEstimator_) {
-                    mheEstimator_->reset();
-                }
-#endif
-                hasLastUamCommand_ = false;
-                if (verifier_ != nullptr) {
-                    verifier_->reset();
-                }
-                if (controller_ != nullptr) {
-                    controller_->reset();
-                    controller_->clearPayload();
-                }
-                if (safetyMonitor_ != nullptr) {
-                    safetyMonitor_->reset();
-                }
-                payloadActive_ = false;
+                resetRuntimeState_();
                 break;
             }
             default: {
@@ -738,11 +386,174 @@ private:
             }
         }
     }
-    void controlTimerCallback_() {
-        if (!hasOdom_ || !hasJoint_) {
+    double targetAge_(double now) const {
+        return lastTarget_.stamp > 0.0 ? std::max(0.0, now - lastTarget_.stamp) : 1e6;
+    }
+    void fillSafetyInput_(double now, double targetAge, SafetyInput& safetyInput) {
+        safetyInput.now = now;
+        safetyInput.odomStamp = lastOdomReceipt_;
+        safetyInput.jointStamp = lastJointStamp_;
+        safetyInput.hasState = hasOdom_ && hasJoint_;
+        safetyInput.targetValid = targetReceived_ && lastTarget_.valid;
+        safetyInput.targetAge = targetAge;
+        safetyInput.solverStatus = controller_->solverStatus();
+        safetyInput.solveTimeMs = controller_->solveTimeMs();
+        safetyInput.state = state_;
+        safetyInput.emergencyStop = emergencyStop_;
+        if (!lioStatusEnabled_) {
             return;
         }
-        if (profile_.controlMode == TaskControlMode::SyncedPoll && std::abs(state_.stamp - jointStamp_) > 0.03) {
+        const double lioStatusTimeout = config_.safety.lioStatusTimeout;
+        const double statusAge = lastLioStatusReceipt_ < 0.0 ? 1e6 : now - lastLioStatusReceipt_;
+        const bool lioDegraded = statusAge > lioStatusTimeout || lioStatusDegraded_ || !lioStatusValid_;
+        if (!lioDegraded) {
+            lioDegradedSince_ = -1.0;
+            return;
+        }
+        if (lioDegradedSince_ < 0.0) {
+            lioDegradedSince_ = now;
+        }
+        safetyInput.lioDegraded = true;
+        safetyInput.lioDegradedFor = now - lioDegradedSince_;
+        safetyInput.lioReason = statusAge > lioStatusTimeout ? "lio status timeout" : lioStatusReason_;
+    }
+    void resetTargetState_() {
+        lastTarget_ = TaskTarget();
+        lastTargetWorld_ = TaskTarget();
+        targetReceived_ = false;
+        frameMismatchCount_ = 0;
+    }
+    void resetRuntimeState_() {
+        wrenchEstimator_->reset();
+        actuatorWrenchSource_.reset();
+        hasImu_ = false;
+        lastImuStamp_ = -1.0;
+#ifdef ARC_HAVE_WRENCH_MHE
+        if (mheEstimator_) {
+            mheEstimator_->reset();
+        }
+        mheFallbackActive_ = false;
+        lastMheState_ = 0;
+#endif
+        hasLastWrenchCommand_ = false;
+        lastWrenchCommand_ = WrenchCommand();
+        lastWrenchState_ = 0;
+        hasLastAppliedWrench_ = false;
+        lastAppliedWrench_ = WrenchEstimate();
+        lastAppliedWrenchBackend_ = 0;
+        lastAppliedWrenchSolveMs_ = 0.0;
+        verifier_->reset();
+        controller_->reset();
+        safetyMonitor_->reset();
+        payloadActive_ = false;
+        wrenchEstimator_->setParams(
+            config_.wrench, controller_->robotModel().totalMass(), config_.robot.gravity);
+        resetTargetState_();
+        lioDegradedSince_ = -1.0;
+        lastWarmUpTime_ = -1.0;
+    }
+    void updateWrenchEstimate_(double now, double measuredDt) {
+        const TaskState taskState = taskScript_->state();
+        const bool allowCalibration = taskState == TaskState::IDLE || taskState == TaskState::SEARCH;
+        WrenchCommand estimatorCommand = hasLastWrenchCommand_ ? lastWrenchCommand_ : WrenchCommand();
+        ActuatorWrenchSample actuator;
+        if (config_.wrench.actuatorEnabled
+            && actuatorWrenchSource_.freshSample(now, config_.wrench.actuatorTimeout, actuator)) {
+            estimatorCommand.force = actuator.forceWorld;
+            estimatorCommand.torque = actuator.torqueBody;
+        }
+        const double payloadMass = payloadActive_ ? config_.robot.arm.payloadMass : 0.0;
+        const WholeBodyKinematics kinematics = controller_->robotModel().wholeBodyKinematics(
+            state_.jointPosition, payloadMass);
+        const WholeBodyParameters& model = kinematics.parameters;
+        wrenchEstimator_->setParams(config_.wrench, model.mass, config_.robot.gravity);
+        wrenchEstimator_->setInertia(model.inertia);
+#ifdef ARC_HAVE_WRENCH_MHE
+        if (mheEstimator_) {
+            mheEstimator_->setModelParameters(model.com, model.inertia, payloadMass);
+        }
+#endif
+        const Vec3d comVelocityBody = kinematics.comJacobian * state_.jointVelocity;
+        const Eigen::Quaterniond orientation = state_.orientation.normalized();
+        UamState estimatorState = state_;
+        estimatorState.position = state_.position + orientation * model.com;
+        estimatorState.velocity = state_.velocity
+            + orientation * (state_.angularVelocity.cross(model.com) + comVelocityBody);
+        const Vec3d armTorque = controller_->armReactionTorque(state_);
+        WrenchImuSample imuSample;
+        if (hasImu_ && now - lastImuStamp_ <= config_.wrench.imuTimeout) {
+            imuSample.valid = true;
+            imuSample.specificForceBody = imuSpecificForceBody_;
+            imuSample.angularVelocityBody = imuAngularVelocityBody_;
+        }
+        const WrenchEstimate estimate = wrenchEstimator_->update(
+            estimatorState, estimatorCommand, measuredDt, allowCalibration, armTorque,
+            imuSample.valid ? &imuSample : nullptr);
+        const int wrenchState = wrenchEstimator_->running() ? 2 : (wrenchEstimator_->calibrating() ? 1 : 0);
+        if (wrenchState != lastWrenchState_) {
+            const char* stateName = wrenchState == 2 ? "running" : (wrenchState == 1 ? "calibrating" : "stopped");
+            RCLCPP_INFO(node_->get_logger(), "wrench estimator %s", stateName);
+            lastWrenchState_ = wrenchState;
+        }
+        WrenchEstimate applied = estimate;
+        uint8_t appliedBackend = 0;
+        double appliedSolveTimeMs = 0.0;
+#ifdef ARC_HAVE_WRENCH_MHE
+        applyMheEstimate_(estimatorCommand, measuredDt, applied, appliedBackend, appliedSolveTimeMs);
+#endif
+        controller_->setDisturbanceEstimate(applied);
+        lastAppliedWrench_ = applied;
+        lastAppliedWrenchBackend_ = appliedBackend;
+        lastAppliedWrenchSolveMs_ = appliedSolveTimeMs;
+        hasLastAppliedWrench_ = true;
+    }
+#ifdef ARC_HAVE_WRENCH_MHE
+    void applyMheEstimate_(const WrenchCommand& estimatorCommand, double measuredDt,
+        WrenchEstimate& applied, uint8_t& appliedBackend, double& appliedSolveTimeMs) {
+        if (!mheEstimator_ || !mheEstimator_->initialized() || config_.wrench.backend != "mhe") {
+            return;
+        }
+        WrenchMeasurement measurement;
+        measurement.forceWorld = wrenchEstimator_->rawForce();
+        measurement.angularVelocity = state_.angularVelocity;
+        measurement.jointPosition = state_.jointPosition;
+        measurement.jointVelocity = state_.jointVelocity;
+        measurement.valid = hasOdom_ && hasJoint_ && wrenchEstimator_->rawValid();
+        Vec4d jointAcceleration = Vec4d::Zero();
+        Vec3d actuatorTorque = Vec3d::Zero();
+        if (hasLastWrenchCommand_) {
+            actuatorTorque = estimatorCommand.torque;
+            jointAcceleration = config_.robot.arm.commandAcceleration(lastWrenchCommand_.joint,
+                state_.jointPosition, state_.jointVelocity);
+        }
+        const Vec3d gravityBase = state_.orientation.normalized().conjugate() * config_.robot.gravity;
+        const WrenchEstimate mheEstimate = mheEstimator_->update(
+            measurement, actuatorTorque, jointAcceleration, gravityBase, measuredDt);
+        const bool mheUsable = mheEstimate.valid && mheEstimator_->healthy();
+        if (mheUsable) {
+            applied = mheEstimate;
+            appliedBackend = 1;
+            appliedSolveTimeMs = mheEstimator_->solveTimeMs();
+            if (mheFallbackActive_) {
+                RCLCPP_WARN(node_->get_logger(), "wrench MHE recovered; using MHE estimate");
+                mheFallbackActive_ = false;
+            }
+        } else if (!mheFallbackActive_) {
+            RCLCPP_WARN(node_->get_logger(),
+                "wrench MHE %s; falling back to analytic estimator",
+                mheEstimator_->healthy() ? "has no valid estimate" : "is unhealthy");
+            mheFallbackActive_ = true;
+        }
+        const int mheState = mheEstimator_->healthy() ? (mheEstimate.valid ? 2 : 1) : 0;
+        if (mheState != lastMheState_) {
+            const char* stateName = mheState == 2 ? "running" : (mheState == 1 ? "starting" : "failed");
+            RCLCPP_INFO(node_->get_logger(), "wrench MHE %s", stateName);
+            lastMheState_ = mheState;
+        }
+    }
+#endif
+    void controlTimerCallback_() {
+        if (!hasOdom_ || !hasJoint_) {
             return;
         }
 
@@ -753,24 +564,19 @@ private:
                 return;
             }
             if (lastControlStamp_ > 0.0) {
-                const double period = stateStamp - lastControlStamp_;
-                if (period > 1e-4) {
-                    measuredDt_ = std::clamp(period, 0.001, 0.1);
-                }
+                measuredDt_ = stateStamp - lastControlStamp_;
             }
             lastControlStamp_ = stateStamp;
         }
         const double measuredDt = measuredDt_;
 
-        if (obstacleMap_) {
-            obstacleMap_->update(state_.position, state_.orientation);
-        }
-
-        const bool targetValid = targetReceived_ && lastTarget_.valid && (now - lastTargetStamp_) <= targetTimeout_;
+        const double targetAge = targetAge_(now);
+        const bool targetValid = targetReceived_ && lastTarget_.valid
+            && targetAge <= config_.controller.goal.maxTargetAge;
 
         bool objectSecured = false;
-        if (verifier_ != nullptr && controller_ != nullptr) {
-            GraspVerifierInput verifierInput;
+        if (profile_.usesObjectVerifier) {
+            ObjectVerifierInput verifierInput;
             verifierInput.now = now;
             verifierInput.targetValid = targetValid;
             verifierInput.targetPose = lastTargetWorld_.pose;
@@ -779,112 +585,15 @@ private:
             objectSecured = verifier_->update(verifierInput);
         }
 
-        const bool payloadPhase = taskScript_->state() == TaskState::LIFT || taskScript_->state() == TaskState::VERIFY
-            || taskScript_->state() == TaskState::PLACE;
-        if (controller_ != nullptr) {
-            if (objectSecured && payloadPhase && !payloadActive_) {
-                controller_->setPayload(payloadMass_, payloadCom_);
-                payloadActive_ = true;
-                wrenchParams_.mass = mass_ + payloadMass_;
-                wrenchEstimator_.setParams(wrenchParams_);
-            } else if ((!objectSecured || !payloadPhase) && payloadActive_) {
-                controller_->clearPayload();
-                payloadActive_ = false;
-                wrenchParams_.mass = mass_;
-                wrenchEstimator_.setParams(wrenchParams_);
-            }
-        }
+        updatePayloadState_(objectSecured);
 
-        if (controller_ != nullptr && taskScript_ != nullptr && wrenchEstimator_.params().enabled) {
-            const TaskState taskState = taskScript_->state();
-            const bool allowCalibration = taskState == TaskState::IDLE
-                || taskState == TaskState::SEARCH;
-            UamCommand estimatorCommand = hasLastUamCommand_ ? lastUamCommand_ : UamCommand();
-            if (actuatorWrenchEnabled_ && actuatorWrenchSource_.fresh(now, actuatorWrenchTimeout_)) {
-                const ActuatorWrenchSample actuator = actuatorWrenchSource_.sample();
-                estimatorCommand.force = actuator.forceWorld;
-                estimatorCommand.torque = actuator.torqueBody;
-            }
-            const WrenchEstimate estimate = wrenchEstimator_.update(state_, estimatorCommand, measuredDt, allowCalibration);
-            const int wrenchState = wrenchEstimator_.running() ? 2 : (wrenchEstimator_.calibrating() ? 1 : 0);
-            if (wrenchState != lastWrenchState_) {
-                const char* stateName = wrenchState == 2 ? "running" : (wrenchState == 1 ? "calibrating" : "stopped");
-                RCLCPP_INFO(node_->get_logger(), "wrench estimator %s", stateName);
-                lastWrenchState_ = wrenchState;
-            }
-            WrenchEstimate applied = estimate;
-            uint8_t appliedBackend = 0;
-            double appliedSolveTimeMs = 0.0;
-#ifdef ARC_HAVE_WRENCH_MHE
-            if (mheEstimator_ && mheEstimator_->initialized() && wrenchBackend_ == "mhe") {
-                WrenchMeasurement measurement;
-                measurement.forceWorld = wrenchEstimator_.rawForce();
-                measurement.angularVelocity = state_.angularVelocity;
-                measurement.jointPosition = state_.jointPosition;
-                measurement.jointVelocity = state_.jointVelocity;
-                measurement.stamp = now;
-                measurement.valid = hasOdom_ && hasJoint_ && wrenchEstimator_.rawValid();
-                Vec4d jointTorque = Vec4d::Zero();
-                Vec3d actuatorTorque = Vec3d::Zero();
-                if (hasLastUamCommand_) {
-                    actuatorTorque = estimatorCommand.torque;
-                    for (int i = 0; i < 4; ++ i) {
-                        jointTorque[i] = armJointKp_[i] * (lastUamCommand_.joint[i] - state_.jointPosition[i] - jointBias_[i])
-                            - armJointKd_[i] * state_.jointVelocity[i];
-                    }
-                }
-                const Vec3d gravityBase = state_.orientation.conjugate() * armDynamicsParams_.gravityWorld;
-                const WrenchEstimate mheEstimate = mheEstimator_->update(
-                    measurement, actuatorTorque, jointTorque, gravityBase, measuredDt, allowCalibration);
-                if (mheEstimate.valid && mheEstimator_->healthy()) {
-                    applied = mheEstimate;
-                    appliedBackend = 1;
-                    appliedSolveTimeMs = mheEstimator_->solveTimeMs();
-                }
-                const int mheState = mheEstimator_->healthy() ? (mheEstimate.valid ? 2 : 1) : 0;
-                if (mheState != lastMheState_) {
-                    const char* stateName = mheState == 2 ? "running" : (mheState == 1 ? "starting" : "failed");
-                    RCLCPP_INFO(node_->get_logger(), "wrench MHE %s", stateName);
-                    lastMheState_ = mheState;
-                }
-            }
-#endif
-            controller_->setDisturbanceEstimate(applied);
-            lastAppliedWrench_ = applied;
-            lastAppliedWrenchBackend_ = appliedBackend;
-            lastAppliedWrenchSolveMs_ = appliedSolveTimeMs;
-            hasLastAppliedWrench_ = true;
+        if (config_.wrench.enabled) {
+            updateWrenchEstimate_(now, measuredDt);
         }
 
         const SkillInput skillInput = makeSkillInput_(now, targetValid, objectSecured);
         SafetyInput safetyInput;
-        safetyInput.now = now;
-        safetyInput.odomStamp = lastOdomStamp_;
-        safetyInput.jointStamp = lastJointStamp_;
-        safetyInput.hasState = hasOdom_ && hasJoint_;
-        safetyInput.targetValid = targetReceived_ && lastTarget_.valid;
-        safetyInput.targetAge = lastTarget_.stamp > 0.0 ? now - lastTarget_.stamp : 1e6;
-        safetyInput.solverStatus = controller_ != nullptr && controller_->initialized() ? controller_->solverStatus() : 0;
-        safetyInput.solveTimeMs = controller_ != nullptr && controller_->initialized() ? controller_->solveTimeMs() : 0.0;
-        safetyInput.state = state_;
-        safetyInput.emergencyStop = emergencyStop_;
-        safetyInput.clearanceValid = controller_ != nullptr && controller_->clearanceValid();
-        safetyInput.clearance = controller_ != nullptr ? controller_->minClearance() : 1e6;
-        safetyInput.lioHealthEnabled = lioStatusEnabled_;
-        if (lioStatusEnabled_) {
-            const double statusAge = lastLioStatusReceipt_ < 0.0 ? 1e6 : now - lastLioStatusReceipt_;
-            const bool lioDegraded = statusAge > 0.5 || lioStatusDegraded_ || !lioStatusValid_;
-            if (lioDegraded) {
-                if (lioDegradedSince_ < 0.0) {
-                    lioDegradedSince_ = now;
-                }
-                safetyInput.lioDegraded = true;
-                safetyInput.lioDegradedFor = now - lioDegradedSince_;
-                safetyInput.lioReason = statusAge > 0.5 ? "lio status timeout" : lioStatusReason_;
-            } else {
-                lioDegradedSince_ = -1.0;
-            }
-        }
+        fillSafetyInput_(now, targetAge, safetyInput);
         const SafetyOutput safety = safetyMonitor_->tick(safetyInput);
         if (safety.action != SafetyAction::OK) {
             RCLCPP_WARN_THROTTLE(
@@ -893,140 +602,114 @@ private:
                 safety.reason.c_str());
         }
 
-        UamCommand command;
         SkillOutput output;
-        if (safety.action == SafetyAction::ABORT || safety.action == SafetyAction::LAND) {
-            taskScript_->abort(now, TaskResult::FATAL, safety.reason);
-            output.state = TaskState::ABORT;
-            output.result = TaskResult::FATAL;
-            output.targetId = taskScript_->targetId();
-            output.detail = safety.reason;
-            output.gripper = profile_.gripperOpen;
-            output.active = false;
-            command = hoverCommand_();
-            command.gripper = output.gripper;
-        } else if (safety.action == SafetyAction::RECOVER) {
-            output.state = TaskState::RECOVER;
-            output.result = TaskResult::RETRYABLE;
-            output.targetId = taskScript_->targetId();
-            output.detail = safety.reason;
-            const bool holdingObject = taskScript_->state() == TaskState::CLOSE || taskScript_->state() == TaskState::LIFT
-                || taskScript_->state() == TaskState::VERIFY || taskScript_->state() == TaskState::PLACE;
-            output.gripper = holdingObject ? profile_.gripperClosed : profile_.gripperOpen;
-            output.active = false;
-            command = hoverCommand_();
-            command.gripper = output.gripper;
-            if (warmUpEnabled_ && controller_ != nullptr && controller_->initialized() && now - lastOdomStamp_ <= warmUpMaxStateAge_
-                && now - lastJointStamp_ <= warmUpMaxStateAge_) {
-                controller_->warmUp(state_, measuredDt);
-                lastWarmUpTime_ = now;
-            }
-        } else if (safety.action == SafetyAction::HOLD) {
-            output.state = taskScript_->state();
-            output.result = TaskResult::RETRYABLE;
-            output.targetId = taskScript_->targetId();
-            output.detail = safety.reason;
-            const bool holdingObject = output.state == TaskState::CLOSE || output.state == TaskState::LIFT
-                || output.state == TaskState::VERIFY || output.state == TaskState::PLACE;
-            output.gripper = holdingObject ? profile_.gripperClosed : profile_.gripperOpen;
-            output.active = false;
-            command = hoverCommand_();
-            command.gripper = output.gripper;
-        } else {
-            output = taskScript_->tick(skillInput);
-            if (output.state == TaskState::LIFT && lastTaskState_ != TaskState::LIFT && verifier_ != nullptr) {
-                verifier_->reset();
-            }
-            lastTaskState_ = output.state;
-            bool solved = false;
-            if (output.active && targetValid && controller_ != nullptr && controller_->initialized()) {
-                solved = controller_->update(state_, now, measuredDt, output.gripper, output.preGrasp, output.eeOffset, output.state, command, output.goalMode);
-            } else if (output.state == TaskState::DONE && controller_ != nullptr && doneMpcHold_) {
-                solved = controller_->hold(state_, measuredDt, output.gripper, command);
-            }
-            if (!solved) {
-                command = hoverCommand_();
-                command.gripper = output.gripper;
-            }
-        }
+        WrenchCommand command;
+        output = runTaskControl_(controller_.get(), command, safety, skillInput, targetValid, now);
+        publishUamCommand_(command);
+        WrenchCommand appliedWrench = command;
+        lastWrenchCommand_ = appliedWrench;
+        hasLastWrenchCommand_ = true;
 
         const bool warmUpState = output.state == TaskState::IDLE || output.state == TaskState::SEARCH;
-        if (warmUpEnabled_ && warmUpState && !output.active && controller_ != nullptr && controller_->initialized()
-            && now - lastOdomStamp_ <= warmUpMaxStateAge_ && now - lastJointStamp_ <= warmUpMaxStateAge_
-            && now - lastWarmUpTime_ >= warmUpInterval_) {
+        if (config_.mpc.warmup.enabled && warmUpState && !output.active && safety.action == SafetyAction::OK
+            && now - lastOdomReceipt_ <= config_.mpc.warmup.maxStateAge && now - lastJointStamp_ <= config_.mpc.warmup.maxStateAge
+            && now - lastWarmUpTime_ >= config_.mpc.warmup.interval) {
             controller_->warmUp(state_, measuredDt);
             lastWarmUpTime_ = now;
         }
 
         publishEndEffector_();
-        double commandYaw = lastTargetYaw_;
-        if (output.active) {
-            hasHoverYaw_ = true;
-            hoverYaw_ = lastTargetYaw_;
-        } else if (!hasHoverYaw_) {
-            hoverYaw_ = 0.0;
-            hasHoverYaw_ = true;
-        }
-        commandYaw = hoverYaw_;
-        publishCommand_(command, commandYaw);
-        lastUamCommand_ = command;
-        hasLastUamCommand_ = true;
         publishState_(output);
+    }
+    TaskCommand makeTaskCommand_(const SkillOutput& output) const {
+        TaskCommand task;
+        task.gripper = output.gripper;
+        task.approach = output.approach;
+        task.eeOffset = output.eeOffset;
+        task.latch = output.latch;
+        task.goal = profile_.goal;
+        return task;
+    }
+    SkillOutput runTaskControl_(TaskControllerBase* controller, WrenchCommand& command, const SafetyOutput& safety,
+        const SkillInput& skillInput, bool targetValid, double now) {
+        SkillOutput output;
+        const auto hover = [&](double gripper) {
+            command = controller->hoverCommand(state_, measuredDt_);
+            command.gripper = gripper;
+        };
+        if (safety.action == SafetyAction::ABORT || safety.action == SafetyAction::LAND) {
+            taskScript_->abort(TaskResult::FATAL, safety.reason);
+            output = safetyOutput_(TaskState::ABORT, TaskResult::FATAL, safety.reason, profile_.gripper.open);
+            hover(output.gripper);
+            controller->clearCycleStatus();
+        } else if (safety.action == SafetyAction::RECOVER) {
+            output = safetyOutput_(TaskState::RECOVER, TaskResult::RETRYABLE, safety.reason,
+                taskScript_->lastOutput().gripper);
+            hover(output.gripper);
+            if (config_.mpc.warmup.enabled && now - lastOdomReceipt_ <= config_.mpc.warmup.maxStateAge
+                && now - lastJointStamp_ <= config_.mpc.warmup.maxStateAge) {
+                const bool warmed = controller->warmUp(state_, measuredDt_);
+                lastWarmUpTime_ = now;
+                if (!warmed) {
+                    RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 1000,
+                        "MPC recovery warmup failed");
+                }
+            }
+        } else if (safety.action == SafetyAction::HOLD) {
+            output = safetyOutput_(taskScript_->state(), TaskResult::RETRYABLE, safety.reason,
+                taskScript_->lastOutput().gripper);
+            hover(output.gripper);
+            controller->clearCycleStatus();
+        } else {
+            output = taskScript_->tick(skillInput);
+            bool solved = false;
+            if (output.active && (targetValid || (output.latch == TargetLatchMode::HOLD && controller->hasLatchedTarget()))) {
+                solved = controller->update(state_, now, measuredDt_, makeTaskCommand_(output), command);
+            } else {
+                controller->clearCycleStatus();
+            }
+            if (!solved) {
+                hover(output.gripper);
+            }
+        }
+        return output;
+    }
+    SkillOutput safetyOutput_(TaskState state, TaskResult result, const std::string& detail, double gripper) const {
+        SkillOutput output;
+        output.state = state;
+        output.result = result;
+        output.targetId = taskScript_->targetId();
+        output.detail = detail;
+        output.gripper = gripper;
+        output.active = false;
+        return output;
     }
     SkillInput makeSkillInput_(double now, bool targetValid, bool objectSecured) const {
         SkillInput input;
         input.now = now;
         input.targetValid = targetValid;
-        input.targetAge = targetValid ? now - lastTarget_.stamp : 1e6;
+        input.targetPoseValid = targetValid || controller_->hasLatchedTarget();
+        input.targetAge = targetAge_(now);
         input.objectSecured = objectSecured;
-        input.taskSuccess = taskSuccessLatched_;
-        input.mpcFault = controller_ == nullptr || !controller_->initialized();
-        if (lastTargetWorld_.pose.matrix().allFinite()) {
-            input.targetPosition = lastTargetWorld_.pose.translation();
+        if (input.targetPoseValid && lastTargetWorld_.pose.matrix().allFinite()) {
+            input.targetPose.position = lastTargetWorld_.pose.translation();
             const Eigen::Quaterniond orientation(lastTargetWorld_.pose.linear());
             if (orientation.coeffs().allFinite() && orientation.squaredNorm() > 1e-6) {
-                input.targetOrientation = orientation.normalized();
+                input.targetPose.orientation = orientation.normalized();
             }
         }
-        if (controller_ != nullptr) {
-            const EeState tool = controller_->kinematics().forwardKinematics(state_, true);
-            input.toolPosition = tool.position;
-            input.toolOrientation = tool.orientation;
-        }
-        if (targetValid && controller_ != nullptr && controller_->initialized()) {
-            const SkillOutput& lastOutput = taskScript_->lastOutput();
-            if (lastOutput.goalMode == GoalMode::Tool) {
-                input.aligned = controller_->converged(state_, lastTarget_, false, GoalMode::Tool, lastOutput.eeOffset);
-            } else {
-                const bool approachPhase = taskScript_->state() == TaskState::APPROACH_VISUAL;
-                input.aligned = controller_->converged(state_, lastTarget_, approachPhase);
-            }
+        const Pose tool = controller_->robotModel().forwardKinematics(state_, true);
+        input.toolPose = tool;
+        if (targetValid && taskScript_->lastOutput().active) {
+            input.aligned = controller_->converged(state_, now, makeTaskCommand_(taskScript_->lastOutput()));
         }
         return input;
     }
-    UamCommand hoverCommand_() {
-        if (controller_ != nullptr) {
-            UamCommand command = controller_->hoverCommand(state_, measuredDt_);
-            command.gripper = state_.gripper;
-            return command;
-        }
-        UamCommand command;
-        command.force = Vec3d(0.0, 0.0, mass_ * 9.81 * hoverThrustScale_);
-        command.torque.setZero();
-        command.joint = state_.jointPosition;
-        command.gripper = state_.gripper;
-        command.mode = 0;
-        command.backend = MpcBackendKind::FullyAct;
-        return command;
-    }
     void publishEndEffector_() {
-        if (controller_ == nullptr) {
-            return;
-        }
-        const EeState ee = controller_->kinematics().forwardKinematics(state_, false);
+        const Pose ee = controller_->robotModel().forwardKinematics(state_, false);
         geometry_msgs::msg::PoseStamped pose;
         pose.header.stamp = node_->now();
-        pose.header.frame_id = worldFrame_;
+        pose.header.frame_id = config_.run.worldFrame;
         pose.pose.position.x = ee.position.x();
         pose.pose.position.y = ee.position.y();
         pose.pose.position.z = ee.position.z();
@@ -1036,67 +719,31 @@ private:
         pose.pose.orientation.z = ee.orientation.z();
         eePosePub_->publish(pose);
     }
-    void publishCommand_(const UamCommand& command, double yaw) {
+    void publishUamCommand_(const WrenchCommand& command) {
         arcmsgs::msg::UamCommand message;
         message.header.stamp = node_->now();
-        message.header.frame_id = worldFrame_;
-        if (latencyTrace_ && (++ latencyCommandCount_ % 10 == 0)) {
-            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            std::fprintf(stderr, "LAT CMD_CTRL t=%.9f stamp=%.9f\n", nowNs * 1e-9, rclcpp::Time(message.header.stamp).seconds());
-        }
+        message.header.frame_id = config_.run.worldFrame;
+        traceCommand_(message.header.stamp);
         message.force.x = command.force.x();
         message.force.y = command.force.y();
         message.force.z = command.force.z();
         message.torque.x = command.torque.x();
         message.torque.y = command.torque.y();
         message.torque.z = command.torque.z();
+        fillArmMessage_(message, command);
+        uamCommandPub_->publish(message);
+    }
+    static void fillArmMessage_(arcmsgs::msg::UamCommand& message, const WrenchCommand& command) {
         for (int i = 0; i < 4; ++ i) {
             message.arm_joint[i] = command.joint[i];
         }
         message.gripper = command.gripper;
-        message.mode = command.mode;
-        uamCommandPub_->publish(message);
-
-        if (command.backend == MpcBackendKind::UnderAct) {
-            arcmsgs::msg::AttitudeCommand attitude;
-            attitude.header = message.header;
-            attitude.orientation.w = command.orientation.w();
-            attitude.orientation.x = command.orientation.x();
-            attitude.orientation.y = command.orientation.y();
-            attitude.orientation.z = command.orientation.z();
-            attitude.thrust = command.thrust;
-            attitude.torque.x = command.torque.x();
-            attitude.torque.y = command.torque.y();
-            attitude.torque.z = command.torque.z();
-            for (int i = 0; i < 4; ++ i) {
-                attitude.arm_joint[i] = command.joint[i];
-            }
-            attitude.gripper = command.gripper;
-            attitude.mode = arcmsgs::msg::AttitudeCommand::MODE_DIRECT_TORQUE;
-            attitudeCommandPub_->publish(attitude);
-            return;
+    }
+    void traceCommand_(const builtin_interfaces::msg::Time& stamp) {
+        if (latencyTrace_ && (++ latencyCommandCount_ % 10 == 0)) {
+            const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            std::fprintf(stderr, "LAT CMD_CTRL t=%.9f stamp=%.9f\n", nowNs * 1e-9, rclcpp::Time(stamp).seconds());
         }
-
-        const AttitudeSetpoint setpoint = attitudeController_->compute(command.force, yaw);
-        if (!setpoint.valid) {
-            return;
-        }
-        arcmsgs::msg::AttitudeCommand attitude;
-        attitude.header = message.header;
-        attitude.orientation.w = setpoint.orientation.w();
-        attitude.orientation.x = setpoint.orientation.x();
-        attitude.orientation.y = setpoint.orientation.y();
-        attitude.orientation.z = setpoint.orientation.z();
-        attitude.thrust = setpoint.thrust;
-        attitude.torque.x = command.torque.x();
-        attitude.torque.y = command.torque.y();
-        attitude.torque.z = command.torque.z();
-        for (int i = 0; i < 4; ++ i) {
-            attitude.arm_joint[i] = command.joint[i];
-        }
-        attitude.gripper = command.gripper;
-        attitude.mode = arcmsgs::msg::AttitudeCommand::MODE_NEWTON_THRUST;
-        attitudeCommandPub_->publish(attitude);
     }
     void publishState_(const SkillOutput& output) {
         arcmsgs::msg::GraspState message;
@@ -1106,7 +753,7 @@ private:
         message.result = static_cast<uint8_t>(output.result);
         message.detail = output.detail;
         statePub_->publish(message);
-        if (wrenchEstPub_ && wrenchParams_.enabled && hasLastAppliedWrench_) {
+        if (wrenchEstPub_ && config_.wrench.enabled && hasLastAppliedWrench_) {
             arcmsgs::msg::WrenchEstimate wrench;
             wrench.header.stamp = message.header.stamp;
             wrench.force_world.x = lastAppliedWrench_.forceWorld.x();
@@ -1123,93 +770,58 @@ private:
     }
 
     rclcpp::Node::SharedPtr node_;
+    ManipulationConfig config_;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointSub_;
+    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imuSub_;
     rclcpp::Subscription<arcmsgs::msg::TargetPose>::SharedPtr targetSub_;
-    TaskState lastTaskState_{TaskState::IDLE};
-    bool warmUpEnabled_{true};
-    double warmUpInterval_{0.05};
-    double warmUpMaxStateAge_{0.1};
     double lastWarmUpTime_{-1.0};
     rclcpp::Subscription<arcmsgs::msg::GraspCommand>::SharedPtr commandSub_;
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr estopSub_;
-    rclcpp::Subscription<arcmsgs::msg::TaskStatus>::SharedPtr taskStatusSub_;
     rclcpp::Publisher<arcmsgs::msg::UamCommand>::SharedPtr uamCommandPub_;
-    rclcpp::Publisher<arcmsgs::msg::AttitudeCommand>::SharedPtr attitudeCommandPub_;
     rclcpp::Publisher<arcmsgs::msg::GraspState>::SharedPtr statePub_;
     rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr eePosePub_;
     rclcpp::TimerBase::SharedPtr controlTimer_;
 
-    std::unique_ptr<TaskController> controller_;
-    std::unique_ptr<ObstacleMap> obstacleMap_;
-    std::unique_ptr<AttitudeController> attitudeController_;
+    std::unique_ptr<TaskControllerBase> controller_;
     std::unique_ptr<TaskScript> taskScript_;
-    std::unique_ptr<GraspVerifier> verifier_;
+    std::unique_ptr<ObjectVerifier> verifier_;
     std::unique_ptr<SafetyMonitor> safetyMonitor_;
     rclcpp::Subscription<arcmsgs::msg::ActuatorWrench>::SharedPtr actuatorWrenchSub_;
     rclcpp::Publisher<arcmsgs::msg::WrenchEstimate>::SharedPtr wrenchEstPub_;
     UamState state_;
     TaskTarget lastTarget_;
     TaskTarget lastTargetWorld_;
-    TaskParams taskParams_;
     TaskProfile profile_;
-    std::string taskStatusTopic_{"sim/task_status"};
-    bool taskSuccessLatched_{false};
-    std::vector<std::string> jointNames_;
 
-    double controlRate_{100.0};
-    double controlDt_{0.01};
-    double maxControlStateAge_{0.05};
     double measuredDt_{0.01};
     double lastControlStamp_{-1.0};
-    double targetTimeout_{0.5};
-    double minTargetZ_{0.0};
-    double maxTargetAge_{0.15};
-    std::string baseFrame_{"base_link"};
-    std::string worldFrame_{"world"};
     int frameMismatchCount_{0};
-    double mass_{4.3};
-    double hoverThrustScale_{1.0};
-    bool doneMpcHold_{false};
-    double payloadMass_{0.05};
-    Vec3d payloadCom_{Vec3d::Zero()};
     bool payloadActive_{false};
-    WrenchEstimator wrenchEstimator_;
-    WrenchEstimatorParams wrenchParams_;
+    std::unique_ptr<WrenchEstimator> wrenchEstimator_;
     WrenchEstimate lastAppliedWrench_;
     bool hasLastAppliedWrench_{false};
     uint8_t lastAppliedWrenchBackend_{0};
     double lastAppliedWrenchSolveMs_{0.0};
-    std::string wrenchBackend_{"analytic"};
-    bool actuatorWrenchEnabled_{false};
-    std::string actuatorWrenchTopic_{"actuator/wrench"};
-    double actuatorWrenchTimeout_{0.05};
     BufferedActuatorWrenchSource actuatorWrenchSource_;
-    Vec4d jointBias_{Vec4d::Zero()};
-    Vec4d armJointKp_{Vec4d::Constant(50.0)};
-    Vec4d armJointKd_{Vec4d::Constant(1.0)};
-    ArmDynamicsParams armDynamicsParams_;
     int lastWrenchState_{0};
 #ifdef ARC_HAVE_WRENCH_MHE
     std::unique_ptr<MheWrenchEstimator> mheEstimator_;
-    WrenchMheParams wrenchMheParams_;
     int lastMheState_{0};
+    bool mheFallbackActive_{false};
 #endif
-    UamCommand lastUamCommand_;
-    bool hasLastUamCommand_{false};
+    WrenchCommand lastWrenchCommand_;
+    bool hasLastWrenchCommand_{false};
     bool hasOdom_{false};
     bool hasJoint_{false};
-    bool hasHoverYaw_{false};
-    double hoverYaw_{0.0};
     bool targetReceived_{false};
-    bool targetWasHigh_{false};
     bool emergencyStop_{false};
-    double lastOdomStamp_{0.0};
+    double lastOdomReceipt_{0.0};
     double lastJointStamp_{0.0};
-    double jointStamp_{-1.0};
-    double lastTargetStamp_{0.0};
-    double lastTargetYaw_{0.0};
-    std::string lioStatusTopic_;
+    Vec3d imuSpecificForceBody_{Vec3d::Zero()};
+    Vec3d imuAngularVelocityBody_{Vec3d::Zero()};
+    double lastImuStamp_{-1.0};
+    bool hasImu_{false};
     std::string lioStatusReason_;
     rclcpp::Subscription<arcmsgs::msg::LioStatus>::SharedPtr lioStatusSub_;
     bool lioStatusEnabled_{false};

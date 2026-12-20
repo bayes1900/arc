@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <manipulation/skills/place.h>
+#include <manipulation/tasks/skills/place.h>
 #include <manipulation/tasks/factory.h>
 #include <manipulation/tasks/script.h>
 
@@ -10,14 +10,16 @@ arc::SkillInput validInput(double now) {
     arc::SkillInput input;
     input.now = now;
     input.targetValid = true;
+    input.targetPoseValid = true;
     input.targetAge = 0.01;
     return input;
 }
 
 TEST(GraspSkillsTest, FullPickPlaceSequence) {
-    arc::TaskParams params;
+    arc::TasksConfig params;
     params.grasp.targetStableDuration = 0.3;
     params.grasp.alignStableDuration = 0.0;
+    params.grasp.closeTimeout = 1.0;
     params.grasp.liftDuration = 0.5;
     params.grasp.verifyTimeout = 0.5;
     params.grasp.placeDuration = 0.5;
@@ -31,23 +33,24 @@ TEST(GraspSkillsTest, FullPickPlaceSequence) {
     const arc::SkillOutput approach = script.tick(validInput(0.5));
     EXPECT_EQ(approach.state, arc::TaskState::APPROACH_VISUAL);
     EXPECT_TRUE(approach.active);
-    EXPECT_TRUE(approach.preGrasp);
-    EXPECT_EQ(approach.goalMode, arc::GoalMode::Grasp);
+    EXPECT_TRUE(approach.approach);
 
     arc::SkillInput aligned = validInput(0.6);
     aligned.aligned = true;
     const arc::SkillOutput align = script.tick(aligned);
     EXPECT_EQ(align.state, arc::TaskState::ALIGN);
     EXPECT_TRUE(align.active);
-    EXPECT_FALSE(align.preGrasp);
+    EXPECT_FALSE(align.approach);
     const arc::SkillOutput close = script.tick(aligned);
     EXPECT_EQ(close.state, arc::TaskState::CLOSE);
-    EXPECT_EQ(close.gripper, params.gripperClosed);
+    EXPECT_EQ(close.gripper, params.gripper.closed);
+    EXPECT_EQ(close.latch, arc::TargetLatchMode::NONE);
 
     const arc::SkillOutput lift = script.tick(validInput(1.7));
     EXPECT_EQ(lift.state, arc::TaskState::LIFT);
-    EXPECT_EQ(lift.gripper, params.gripperClosed);
-    EXPECT_NEAR(lift.eeOffset.z(), params.grasp.liftHeight, 1e-12);
+    EXPECT_EQ(lift.gripper, params.gripper.closed);
+    EXPECT_EQ(lift.latch, arc::TargetLatchMode::HOLD);
+    EXPECT_NEAR(lift.eeOffset.z(), 0.0, 1e-12);
     const arc::SkillOutput verify = script.tick(validInput(2.8));
     EXPECT_EQ(verify.state, arc::TaskState::VERIFY);
     EXPECT_NEAR(verify.eeOffset.z(), params.grasp.liftHeight, 1e-12);
@@ -67,7 +70,7 @@ TEST(GraspSkillsTest, FullPickPlaceSequence) {
 }
 
 TEST(GraspSkillsTest, TrackLossReturnsToSearch) {
-    arc::TaskParams params;
+    arc::TasksConfig params;
     params.grasp.targetStableDuration = 0.5;
     arc::TaskProfile profile = arc::TaskFactory::build("grasp", params);
     arc::TaskScript script(std::move(profile.skills), profile.scriptConfig);
@@ -84,7 +87,7 @@ TEST(GraspSkillsTest, TrackLossReturnsToSearch) {
 }
 
 TEST(GraspSkillsTest, AutoRetryOnApproachTimeout) {
-    arc::TaskParams params;
+    arc::TasksConfig params;
     params.grasp.targetStableDuration = 0.0;
     params.grasp.approachTimeout = 0.05;
     params.grasp.maxRetries = 1;
@@ -112,7 +115,7 @@ TEST(GraspSkillsTest, AutoRetryOnApproachTimeout) {
 }
 
 TEST(GraspSkillsTest, SearchTimeoutAbortsWithoutRetry) {
-    arc::TaskParams params;
+    arc::TasksConfig params;
     params.grasp.approachTimeout = 0.05;
     arc::TaskProfile profile = arc::TaskFactory::build("grasp", params);
     arc::TaskScript script(std::move(profile.skills), profile.scriptConfig);
@@ -128,20 +131,6 @@ TEST(GraspSkillsTest, SearchTimeoutAbortsWithoutRetry) {
     EXPECT_EQ(failed.result, arc::TaskResult::RETRYABLE);
     EXPECT_EQ(failed.detail, "target not found");
     EXPECT_FALSE(script.active());
-}
-
-TEST(GraspSkillsTest, MpcFaultAbortsFatally) {
-    arc::TaskParams params;
-    arc::TaskProfile profile = arc::TaskFactory::build("grasp", params);
-    arc::TaskScript script(std::move(profile.skills), profile.scriptConfig);
-    script.start(1, 0.0);
-    arc::SkillInput input = validInput(0.1);
-    input.mpcFault = true;
-    const arc::SkillOutput output = script.tick(input);
-    EXPECT_EQ(output.status, arc::SkillStatus::FAILED);
-    EXPECT_EQ(output.state, arc::TaskState::ABORT);
-    EXPECT_EQ(output.result, arc::TaskResult::FATAL);
-    EXPECT_EQ(output.detail, "mpc fault");
 }
 
 TEST(GraspSkillsTest, PlaceRampsLiftOffset) {

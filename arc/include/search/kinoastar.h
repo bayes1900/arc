@@ -223,8 +223,8 @@ public:
         const Eigen::Vector3d& startAcc,
         const Eigen::Vector3d& end,
         const Eigen::Vector3d& endVel,
-        bool init=true,
-        bool optimistic=true
+        bool init,
+        bool optimistic
     ) {
         if (!isInBox_(end) ||
             !mp_.isInMap(start) || !mp_.isInMap(end)) {

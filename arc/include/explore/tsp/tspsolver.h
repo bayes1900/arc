@@ -5,15 +5,13 @@
 #include <explore/tsp/tspdef.h>
 #include <explore/tsp/tsplib.h>
 
-#include <functional>
-
 namespace arc {
 
 class TspSolver {
 public:
     using Solver = std::function<TspSolveResult(const std::string&, bool)>;
 
-    TspSolver(std::string workDir, std::string name, Solver solver = {})
+    TspSolver(std::string workDir, std::string name, Solver solver)
         : workDir_(std::move(workDir))
         , name_(std::move(name))
         , solver_(std::move(solver))

@@ -1,7 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-
+#include <base/iarc.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <pcl/register_point_struct.h>

@@ -249,7 +249,6 @@ if(TARGET arc::arc_grasp_mpc AND TARGET arc::arc_grasp_mpc_underactuated)
     nav_msgs
     sensor_msgs
     geometry_msgs
-    pcl_conversions
     arcmsgs
   )
 
@@ -257,7 +256,6 @@ if(TARGET arc::arc_grasp_mpc AND TARGET arc::arc_grasp_mpc_underactuated)
   target_link_libraries(grasp_node
     arc::arc_grasp_mpc
     arc::arc_grasp_mpc_underactuated
-    ${PCL_LIBRARIES}
   )
   if(TARGET arc::arc_wrench_mhe)
     target_link_libraries(grasp_node arc::arc_wrench_mhe)

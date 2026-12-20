@@ -1,7 +1,6 @@
 #pragma once
 
-#include <base/base.h>
-
+#include <base/iarc.h>
 #include <vio/estimator/state.h>
 
 namespace arc {

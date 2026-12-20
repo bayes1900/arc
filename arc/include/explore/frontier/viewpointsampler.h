@@ -15,7 +15,7 @@ public:
         , md_(map.data())
         , params_(params)
         , raycaster_(map.params())
-        , fov_()
+        , fov_(FovParams())
     {}
     void sampleViewpoints(Frontier& frontier) {
         frontier.viewpoints.clear();

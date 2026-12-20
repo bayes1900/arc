@@ -86,7 +86,7 @@ public:
         state.finished = true;
         return true;
     }
-    void resetDuration(double time, double forward=0.0) {
+    void resetDuration(double time, double forward) {
         if (current_.id == 0) {
             return;
         }

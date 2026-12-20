@@ -1,11 +1,7 @@
 #pragma once
 
+#include <base/iarc.h>
 #include <diagnostics/types.h>
-
-#include <algorithm>
-#include <deque>
-#include <mutex>
-#include <vector>
 
 namespace arc {
 
@@ -82,7 +78,7 @@ public:
         }
         pushEvent_(std::move(record));
     }
-    void increment(DiagCounter counter, uint32_t value = 1) {
+    void increment(DiagCounter counter, uint32_t value=1) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!enabled_) {
             return;

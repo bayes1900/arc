@@ -13,90 +13,44 @@ struct TaskScriptConfig {
 
 class TaskScript {
 public:
-    explicit TaskScript(std::vector<std::unique_ptr<Skill>> skills = {}, const TaskScriptConfig& config = TaskScriptConfig())
+    TaskScript(std::vector<std::unique_ptr<Skill>> skills, const TaskScriptConfig& config)
         : skills_(std::move(skills))
         , config_(config)
     {}
     void start(int targetId, double now) {
-        targetId_ = targetId;
-        index_ = 0;
-        attempts_ = 0;
+        clearRunState_();
+        lastOutput_.targetId = targetId;
+        lastOutput_.state = TaskState::SEARCH;
         active_ = !skills_.empty();
-        aborted_ = false;
-        done_ = false;
-        result_ = TaskResult::NONE;
-        detail_.clear();
-        state_ = TaskState::SEARCH;
-        lastOutput_ = SkillOutput{};
-        if (!skills_.empty()) {
-            skills_[0]->start(targetId, now);
+        if (active_) {
+            skills_[0]->reset(now);
         }
     }
-    void abort(double now, TaskResult result = TaskResult::RETRYABLE, const std::string& detail = "") {
-        (void)now;
-        result_ = result;
-        detail_ = detail;
+    void abort(TaskResult result, const std::string& detail) {
         active_ = false;
-        aborted_ = true;
-        done_ = false;
-        state_ = TaskState::ABORT;
+        lastOutput_.status = SkillStatus::FAILED;
         lastOutput_.active = false;
+        lastOutput_.state = TaskState::ABORT;
+        lastOutput_.result = result;
+        lastOutput_.detail = detail;
     }
     void retry(double now) {
-        if (skills_.empty()) {
-            abort(now, TaskResult::RETRYABLE, "retry limit reached");
+        if (skills_.empty() || retryLimitReached_()) {
+            abort(TaskResult::RETRYABLE, "retry limit reached");
             return;
         }
-        if (config_.maxRetries >= 0 && attempts_ >= config_.maxRetries) {
-            active_ = false;
-            aborted_ = true;
-            done_ = false;
-            state_ = TaskState::ABORT;
-            result_ = TaskResult::RETRYABLE;
-            detail_ = "retry limit reached";
-            lastOutput_.active = false;
-            return;
-        }
-        if (config_.maxRetries >= 0) {
-            ++ attempts_;
-        }
-        index_ = 0;
-        active_ = true;
-        aborted_ = false;
-        done_ = false;
-        result_ = TaskResult::RETRYABLE;
-        detail_ = config_.retryDetail;
-        state_ = skills_[0]->retry(now);
-        if (state_ == TaskState::ABORT) {
-            active_ = false;
-            aborted_ = true;
-            result_ = TaskResult::RETRYABLE;
-            detail_ = skills_[0]->detail();
-        }
+        beginRetryAttempt_();
+        resetSkills_(now);
     }
     void reset(double now) {
-        targetId_ = -1;
-        index_ = 0;
-        attempts_ = 0;
-        active_ = false;
-        aborted_ = false;
-        done_ = false;
-        result_ = TaskResult::NONE;
-        detail_.clear();
-        state_ = TaskState::IDLE;
-        lastOutput_ = SkillOutput{};
-        for (auto& skill : skills_) {
-            skill->reset(now);
-        }
+        clearRunState_();
+        resetSkills_(now);
     }
     TaskState state() const {
-        return state_;
-    }
-    TaskResult result() const {
-        return result_;
+        return lastOutput_.state;
     }
     int targetId() const {
-        return targetId_;
+        return lastOutput_.targetId;
     }
     bool active() const {
         return active_;
@@ -106,97 +60,104 @@ public:
     }
     SkillOutput tick(const SkillInput& input) {
         SkillOutput output = lastOutput_;
-        output.state = state_;
-        output.result = result_;
-        output.targetId = targetId_;
-        output.detail = detail_;
+        output.status = stateStatus_();
         if (!active_ || skills_.empty()) {
-            output.status = done_ ? SkillStatus::DONE : (aborted_ ? SkillStatus::FAILED : SkillStatus::RUNNING);
             output.active = false;
             return output;
         }
         SkillOutput current = skills_[index_]->tick(input);
-        while (current.status == SkillStatus::DONE && index_ + 1 < skills_.size()) {
+        if (current.status == SkillStatus::DONE && index_ + 1 < skills_.size()) {
             ++ index_;
             skills_[index_]->reset(input.now);
-            current = skills_[index_]->tick(input);
-        }
-        if (current.targetId < 0) {
-            current.targetId = targetId_;
+            current = skills_[index_]->entryOutput(input);
+            current.status = SkillStatus::RUNNING;
+            current.result = TaskResult::NONE;
         }
         if (current.status == SkillStatus::FAILED && config_.autoRetry
             && current.result == TaskResult::RETRYABLE && current.autoRetry) {
-            if (config_.maxRetries >= 0 && attempts_ >= config_.maxRetries) {
+            if (retryLimitReached_()) {
                 current.detail = "retry limit reached";
             } else {
-                if (config_.maxRetries >= 0) {
-                    ++ attempts_;
-                }
-                index_ = 0;
-                for (auto& skill : skills_) {
-                    skill->reset(input.now);
-                }
-                active_ = true;
-                aborted_ = false;
-                done_ = false;
-                state_ = TaskState::SEARCH;
-                result_ = TaskResult::RETRYABLE;
-                detail_ = config_.retryDetail;
-                SkillOutput retryOutput = skills_[0]->initialOutput();
-                retryOutput.status = SkillStatus::RUNNING;
-                retryOutput.state = TaskState::SEARCH;
-                retryOutput.result = TaskResult::RETRYABLE;
-                retryOutput.targetId = targetId_;
-                retryOutput.detail = detail_;
-                retryOutput.active = false;
-                retryOutput.autoRetry = false;
+                beginRetryAttempt_();
+                resetSkills_(input.now);
+                SkillOutput retryOutput = makeRetryOutput_(input);
                 lastOutput_ = retryOutput;
                 return retryOutput;
             }
         }
         if (current.status == SkillStatus::DONE) {
             active_ = false;
-            done_ = true;
-            state_ = TaskState::DONE;
-            result_ = TaskResult::SUCCESS;
             current.state = TaskState::DONE;
             current.result = TaskResult::SUCCESS;
             current.active = false;
         } else if (current.status == SkillStatus::FAILED) {
             active_ = false;
-            aborted_ = true;
-            done_ = false;
-            state_ = TaskState::ABORT;
+            current.state = TaskState::ABORT;
+            current.active = false;
             if (current.result == TaskResult::NONE) {
                 current.result = TaskResult::RETRYABLE;
             }
-            result_ = current.result;
-            detail_ = current.detail;
-            current.state = TaskState::ABORT;
-            current.active = false;
-        } else {
-            state_ = current.state;
-            result_ = current.result;
-            detail_ = current.detail;
         }
         output = current;
-        output.targetId = targetId_;
+        output.targetId = lastOutput_.targetId;
         lastOutput_ = output;
         return output;
     }
 
 private:
+    SkillStatus stateStatus_() const {
+        if (lastOutput_.state == TaskState::DONE) {
+            return SkillStatus::DONE;
+        }
+        if (lastOutput_.state == TaskState::ABORT) {
+            return SkillStatus::FAILED;
+        }
+        return SkillStatus::RUNNING;
+    }
+    void clearRunState_() {
+        index_ = 0;
+        attempts_ = 0;
+        active_ = false;
+        lastOutput_ = SkillOutput{};
+    }
+    void resetSkills_(double now) {
+        for (auto& skill : skills_) {
+            skill->reset(now);
+        }
+    }
+    SkillOutput makeRetryOutput_(const SkillInput& input) const {
+        SkillOutput output = skills_[0]->entryOutput(input);
+        output.status = SkillStatus::RUNNING;
+        output.state = TaskState::SEARCH;
+        output.result = TaskResult::RETRYABLE;
+        output.targetId = lastOutput_.targetId;
+        output.detail = lastOutput_.detail;
+        output.active = false;
+        output.autoRetry = false;
+        return output;
+    }
+    bool retryLimitReached_() const {
+        return config_.maxRetries >= 0 && attempts_ >= config_.maxRetries;
+    }
+    void beginRetryAttempt_() {
+        if (config_.maxRetries >= 0) {
+            ++ attempts_;
+        }
+        index_ = 0;
+        active_ = true;
+        const int targetId = lastOutput_.targetId;
+        lastOutput_ = SkillOutput{};
+        lastOutput_.targetId = targetId;
+        lastOutput_.status = SkillStatus::RUNNING;
+        lastOutput_.state = TaskState::SEARCH;
+        lastOutput_.result = TaskResult::RETRYABLE;
+        lastOutput_.detail = config_.retryDetail;
+    }
     std::vector<std::unique_ptr<Skill>> skills_;
     TaskScriptConfig config_;
     std::size_t index_{0};
-    int targetId_{-1};
     int attempts_{0};
     bool active_{false};
-    bool aborted_{false};
-    bool done_{false};
-    TaskState state_{TaskState::IDLE};
-    TaskResult result_{TaskResult::NONE};
-    std::string detail_;
     SkillOutput lastOutput_;
 };
 

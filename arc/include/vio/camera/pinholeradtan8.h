@@ -1,9 +1,8 @@
 #pragma once
 
-#include <base/base.h>
-
 #include <vio/camera/traits.h>
 
+#include <base/iarc.h>
 #include <base/liegroup.h>
 
 #define SN1                                                                                                            \
@@ -50,10 +49,13 @@ public:
         param_.setZero();
         rpmax_ = S0;
     }
-    explicit PinholeRadtan8Camera(const VecN& p, Scalar rpmax = SN1) {
+    PinholeRadtan8Camera(const VecN& p, Scalar rpmax) {
         param_ = p;
         rpmax_ = rpmax == SN1 ? computeRpmax() : rpmax;
     }
+    PinholeRadtan8Camera(const VecN& p)
+        : PinholeRadtan8Camera(p, SN1)
+    {}
 
     template <class Scalar2>
     PinholeRadtan8Camera<Scalar2> cast() const {
@@ -140,8 +142,8 @@ public:
     bool project(
         const Eigen::MatrixBase<DerivedPoint3D>& p3d,
         Eigen::MatrixBase<DerivedPoint2D>& proj,
-        DerivedJ3D dProjDP3d = nullptr,
-        DerivedJparam dProjDParam = nullptr
+        DerivedJ3D dProjDP3d=nullptr,
+        DerivedJparam dProjDParam=nullptr
     ) const {
         checkProjectionDerivedTypes<DerivedPoint3D, DerivedPoint2D, DerivedJ3D, DerivedJparam, N>();
         const typename EvalOrReference<DerivedPoint3D>::Type p3dEval(p3d);
@@ -318,7 +320,7 @@ public:
     }
 
     template <class DerivedJundist = std::nullptr_t>
-    void distort(const Vec2& undist, Vec2& dist, DerivedJundist dDistDUndist = nullptr) const {
+    void distort(const Vec2& undist, Vec2& dist, DerivedJundist dDistDUndist=nullptr) const {
         const Scalar& k1 = param_[4];
         const Scalar& k2 = param_[5];
         const Scalar& p1 = param_[6];
@@ -379,8 +381,8 @@ public:
     bool unproject(
         const Eigen::MatrixBase<DerivedPoint2D>& proj,
         Eigen::MatrixBase<DerivedPoint3D>& p3d,
-        DerivedJ2D dP3dDProj = nullptr,
-        DerivedJparam dP3dDParam = nullptr
+        DerivedJ2D dP3dDProj=nullptr,
+        DerivedJparam dP3dDParam=nullptr
     ) const {
         checkUnprojectionDerivedTypes<DerivedPoint2D, DerivedPoint3D, DerivedJ2D, DerivedJparam, N>();
         const typename EvalOrReference<DerivedPoint2D>::Type projEval(proj);

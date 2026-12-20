@@ -1,117 +1,29 @@
-grasp_node:
-  ros__parameters:
-    control_rate: 100.0
-    mpc_backend: underact
-    target_timeout: 0.5
-    min_target_z: 0.3
-    pre_grasp: true
-    mass: 4.4069
-    hover_thrust_scale: 1.0
-    hover_position_gain: 1.0
-    hover_velocity_gain: 2.0
-    hover_max_acceleration: 2.0
-    hover_attitude_gain: 10.0
-    hover_rate_gain: 3.0
-    hover_hold_home: true
-    arm_reaction_enabled: false
-    torque_bias_x: 0.0
-    torque_bias_y: -0.7
-    torque_bias_z: 0.0
-    joint_bias_0: 0.0
-    joint_bias_1: 0.0
-    joint_bias_2: 0.0
-    joint_bias_3: 0.0
-    payload_mass: 0.05
-    payload_com_x: 0.0
-    payload_com_y: 0.0
-    payload_com_z: 0.0
-    pre_grasp_offset: 0.12
-    arm_home_joint: [0.0, 0.0, 0.0, 0.0]
-    grasp_offset_x: 0.0
-    grasp_offset_y: 0.0
-    grasp_offset_z: 0.0
-    grasp_roll: 0.0
-    __pi__tch: 0.0
-    grasp_yaw: 1.5707963267948966
-    joint_speed_scale: 1.0
-    lock_target_yaw: false
-    min_base_height: 0.3
-    align_position_tolerance: 0.012
-    align_rotation_tolerance: 0.15
-    align_vertical_tolerance: 0.02
-    approach_position_tolerance: 0.06
-    approach_rotation_tolerance: 0.2
-    approach_vertical_tolerance: 1.0
-    tool_position_tolerance: 0.02
-    tool_rotation_tolerance: 0.1
-    tool_goal_snap_distance: 0.30
-    tool_integral_gain: 2.0
-    tool_integral_limit: 0.12
-    tool_integral_axis: [0.0, 0.0, -1.0]
-    push_slider_integral_axis: [-1.0, 0.0, 0.0]
-    tool_reach_offset: 0.25
-    tool_reach_stable_duration: 0.15
-    tool_reach_timeout: 20.0
-    tool_contact_depth: 0.010
-    tool_contact_duration: 1.5
-    tool_contact_stable_duration: 0.1
-    tool_contact_hold_duration: 0.4
-    tool_contact_timeout: 10.0
-    tool_contact_along_tolerance: 0.006
-    tool_contact_lateral_tolerance: 0.025
-    tool_contact_rotation_tolerance: 0.1
-    tool_contact_use_task_success: true
-    tool_retreat_distance: 0.25
-    tool_retreat_duration: 1.0
-    tool_target_lost_timeout: 0.5
-    pull_lever_start_offset: [0.0, 0.10, -0.09]
-    pull_lever_direction: [0.0, -1.0, -0.4]
-    pull_lever_distance: 0.30
-    pull_lever_duration: 3.0
-    pull_lever_timeout: 12.0
-    push_slider_start_offset: [0.057, 0.0, -0.01]
-    push_slider_direction: [-1.0, 0.0, 0.0]
-    push_slider_distance: 1.02
-    push_slider_duration: 7.0
-    push_slider_timeout: 15.0
-    max_tilt: 0.5
-    attitude_max_tilt: 0.45
-    max_thrust: 92.0
+# AM-Bench tool-task overrides. Only differences from grasp.yaml are listed.
+
+extends: grasp.yaml
+
+robot:
+  arm:
+    home_joint: [0.0, 0.0, 0.0, 0.0]
+    reaction_enabled: false
+
+mpc:
+  actuation_latency: 0.025
+  constraints:
     max_torque: 2.5
-    target_stable_duration: 0.3
-    target_lost_timeout: 0.5
-    approach_timeout: 15.0
-    align_stable_duration: 0.2
-    align_timeout: 20.0
-    close_timeout: 5.0
-    lift_duration: 4.0
-    lift_height: 0.10
-    verify_timeout: 2.0
-    place_duration: 2.0
-    retreat_duration: 1.0
-    max_retries: 3
-    gripper_open: 1.0
-    gripper_closed: 0.10
-    gripper_closed_position: 0.048
-    verify_stable_duration: 0.5
-    verify_min_object_rise: 0.08
-    odom_timeout: 1.0
-    joint_timeout: 1.0
-    max_solve_time_ms: 500.0
-    solver_hold_failures: 100
-    max_solver_failures: 100
-    max_solver_recoveries: 100
-    max_warm_start_age: 0.1
-    max_shift_stages: 16
-    max_consecutive_solver_failures: 2
-    mpc_actuation_latency: 0.025
-    qp_cold_start_after_failure: true
-    warmup_enabled: true
-    warmup_interval: 0.05
-    warmup_max_state_age: 0.1
-    map_enabled: false
-    joint_names:
-      - arm_link1_yaw_joint
-      - arm_link2_pitch_joint
-      - arm_link3_pitch_joint
-      - arm_link4_pitch_joint
+
+tasks:
+  tool:
+    reach_timeout: 20.0
+    contact:
+      depth: 0.010
+      duration: 1.5
+      timeout: 10.0
+
+safety:
+  odom_timeout: 1.0
+  joint_timeout: 1.0
+  max_solve_time_ms: 500.0
+  solver_hold_failures: 100
+  max_solver_failures: 100
+  max_recovery_episodes: 100

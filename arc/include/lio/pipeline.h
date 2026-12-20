@@ -1,18 +1,17 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <lio/estimator.h>
 #include <lio/lioconfig.h>
 #include <lio/liotypes.h>
 #include <lio/preprocessor.h>
 #include <condition_variable>
-#include <thread>
 
 namespace arc {
 
 class LioPipeline {
 public:
-    explicit LioPipeline(const LioConfig& config, bool publishCloud = true)
+    LioPipeline(const LioConfig& config, bool publishCloud)
         : estimator_(config)
         , preprocessor_(config)
         , publishCloud_(publishCloud)

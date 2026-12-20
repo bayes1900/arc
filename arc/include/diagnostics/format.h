@@ -2,22 +2,16 @@
 
 #include <base/iarc.h>
 
-#include <iomanip>
-#include <sstream>
-#include <string>
-#include <utility>
-#include <vector>
-
 namespace arc {
 
 class DiagFormat {
 public:
-    static std::string number(double value, int precision = 3) {
+    static std::string number(double value, int precision=3) {
         std::ostringstream stream;
         stream << std::fixed << std::setprecision(precision) << value;
         return stream.str();
     }
-    static std::string vectorParen(const Eigen::Vector3d& value, int precision = 2) {
+    static std::string vectorParen(const Eigen::Vector3d& value, int precision=2) {
         std::ostringstream stream;
         stream << std::fixed << std::setprecision(precision)
             << "(" << value(0) << "," << value(1) << "," << value(2) << ")";

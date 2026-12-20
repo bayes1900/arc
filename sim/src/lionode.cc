@@ -1,10 +1,7 @@
+#include <base/iarc.h>
 #include "lionode.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstdlib>
-#include <cstring>
-#include <stdexcept>
 
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>

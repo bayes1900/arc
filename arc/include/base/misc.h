@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 #include <Eigen/Dense>
@@ -136,6 +139,14 @@ inline void clampNorm(Eigen::Vector3d& vector, double maxNorm) {
     }
 }
 
+inline bool isSymmetricPositiveDefinite(const Eigen::Matrix3d& matrix) {
+    if (!matrix.allFinite() || !matrix.isApprox(matrix.transpose(), 1e-9)) {
+        return false;
+    }
+    const Eigen::LLT<Eigen::Matrix3d> decomposition(matrix);
+    return decomposition.info() == Eigen::Success;
+}
+
 inline double wrapAngle(double angle) {
     return std::atan2(std::sin(angle), std::cos(angle));
 }
@@ -165,6 +176,36 @@ inline Eigen::Quaterniond advanceOrientation(
 
 inline double clampValue(double value, double lower, double upper) {
     return std::max(lower, std::min(upper, value));
+}
+
+inline void require(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error("config validation: " + message);
+    }
+}
+
+inline void requireFinite(double value, const std::string& name) {
+    require(std::isfinite(value), name + " must be finite");
+}
+
+inline void requireVec3(const Eigen::Vector3d& value, const std::string& name) {
+    require(value.allFinite(), name + " must be finite");
+}
+
+inline void requireVec4(const Eigen::Vector4d& value, const std::string& name) {
+    require(value.allFinite(), name + " must be finite");
+}
+
+template<typename Derived> inline std::string vec3Text(const Eigen::MatrixBase<Derived>& value) {
+    std::ostringstream out;
+    out << "[" << value(0) << "," << value(1) << "," << value(2) << "]";
+    return out.str();
+}
+
+inline std::string vec4Text(const Eigen::Vector4d& value) {
+    std::ostringstream out;
+    out << "[" << value[0] << "," << value[1] << "," << value[2] << "," << value[3] << "]";
+    return out.str();
 }
 
 } // misc

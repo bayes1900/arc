@@ -15,7 +15,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState, PointCloud2, PointField
 import tf2_ros
 
-from arcmsgs.msg import ActuatorWrench, AttitudeCommand, TaskStatus, UamCommand
+from arcmsgs.msg import ActuatorWrench, TaskStatus, UamCommand
 from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -72,7 +72,7 @@ class IsaacUamBridge(Node):
             "imu_drop_duration", 0.0).value)
         self.lidarDropLogged = False
         self.imuDropLogged = False
-        self.commandSource = str(self.declare_parameter("command_source", "attitude").value)
+        self.aircraftType = str(self.declare_parameter("aircraft_type", "quadrotor").value)
         self.latencyTrace = os.environ.get("LATENCY_TRACE") == "1"
         self.commandSeq = 0
         self.stateSeq = 0
@@ -100,18 +100,14 @@ class IsaacUamBridge(Node):
             Detection3DArray, "/tracking/output", 10)
         self.taskStatusPub = self.create_publisher(
             TaskStatus, "sim/task_status", 10)
-        if self.commandSource == "attitude":
-            self.commandSub = self.create_subscription(
-                AttitudeCommand, "control/attitude_cmd", self.onAttitudeCommand, 10)
-        else:
-            self.commandSub = self.create_subscription(
-                UamCommand, "control/uam_cmd", self.onCommand, 10)
+        self.commandSub = self.create_subscription(
+            UamCommand, "control/uam_cmd", self.onCommand, 10)
         self.tfBroadcaster = tf2_ros.TransformBroadcaster(self)
 
         self.timer = self.create_timer(1.0 / self.publishRate, self.onTimer)
         self.get_logger().info(
-            "isaac bridge state_port=%d command_port=%d isaac_host=%s source=%s"
-            % (self.statePort, self.commandPort, self.isaacHost, self.commandSource)
+            "isaac bridge state_port=%d command_port=%d isaac_host=%s aircraft=%s"
+            % (self.statePort, self.commandPort, self.isaacHost, self.aircraftType)
         )
 
     def onCommand(self, message):
@@ -130,33 +126,6 @@ class IsaacUamBridge(Node):
             [message.torque.x, message.torque.y, message.torque.z],
             list(message.arm_joint),
             message.gripper,
-            message.mode,
-            self.commandSeq,
-        )
-
-    def onAttitudeCommand(self, message):
-        self.commandSeq += 1
-        if self.latencyTrace:
-            now = self.get_clock().now()
-            stamp = rclpy.time.Time.from_msg(message.header.stamp)
-            age = (now - stamp).nanoseconds * 1e-9
-            if self.commandSeq % self.latencyPrintDivider == 0:
-                print(
-                    "LAT CMD_BRIDGE seq=%d t=%.9f age=%.6f"
-                    % (self.commandSeq, time.monotonic(), age),
-                    flush=True)
-        self.commandSender.sendAttitude(
-            [
-                message.orientation.w,
-                message.orientation.x,
-                message.orientation.y,
-                message.orientation.z,
-            ],
-            [message.torque.x, message.torque.y, message.torque.z],
-            message.thrust,
-            list(message.arm_joint),
-            message.gripper,
-            message.mode,
             self.commandSeq,
         )
 

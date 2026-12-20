@@ -1,8 +1,6 @@
 #pragma once
 
-#include <array>
-#include <cstdint>
-#include <string>
+#include <base/iarc.h>
 
 namespace arc {
 

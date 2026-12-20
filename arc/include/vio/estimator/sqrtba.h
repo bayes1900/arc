@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <tbb/parallel_for.h>
 #include <vio/estimator/ba.h>
 #include <vio/estimator/scba.h>
@@ -37,7 +37,7 @@ public:
         const RelLinData& rld,
         const VecXd& inc,
         LandmarkDatabase& lmdb,
-        double* lDiff = nullptr
+        double* lDiff=nullptr
     ) {
         ScBundleAdjustmentBase::updatePoints(aom, rld, inc, lmdb, lDiff);
     }
@@ -46,7 +46,7 @@ public:
         const AbsLinData& ald,
         const VecXd& inc,
         LandmarkDatabase& lmdb,
-        double* lDiff = nullptr
+        double* lDiff=nullptr
     ) {
         ScBundleAdjustmentBase::updatePointsAbs(aom, ald, inc, lmdb, lDiff);
     }
@@ -54,7 +54,7 @@ public:
         const MargLinData& mld,
         const std::map<int64_t, PoseVelBiasStateWithLin>& frameStates,
         const std::map<int64_t, PoseStateWithLin>& framePoses,
-        bool verbose = true
+        bool verbose=true
     ) {
         ensure(size_t(mld.h.cols()) == mld.order.totalSize, "VIO check failed");
         size_t margSize = mld.order.totalSize;
@@ -160,7 +160,7 @@ public:
         }
         return xHx + xb;
     }
-    static Eigen::VectorXd checkEigenvalues(const MargLinData& mld, bool verbose = true) {
+    static Eigen::VectorXd checkEigenvalues(const MargLinData& mld, bool verbose=true) {
         Eigen::MatrixXd H;
         if (mld.isSqrt) {
             Eigen::MatrixXd sqrt_H_double = mld.h.cast<double>();

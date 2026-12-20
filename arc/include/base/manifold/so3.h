@@ -1,8 +1,5 @@
 #pragma once
 
-#include <cmath>
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <sophus/so3.hpp>
 #include <base/manifold/math.h>
 
@@ -13,7 +10,7 @@ template <typename Scalar>
 class ManifoldSo3;
 
 template <typename Scalar>
-inline ManifoldSo3<Scalar> expSO3(const Eigen::Matrix<Scalar, 3, 1>& omega, Scalar scale = Scalar(1));
+inline ManifoldSo3<Scalar> expSO3(const Eigen::Matrix<Scalar, 3, 1>& omega, Scalar scale=Scalar(1));
 
 template <typename Scalar>
 inline Eigen::Matrix<Scalar, 3, 1> logSO3(const ManifoldSo3<Scalar>& orientation);
@@ -48,7 +45,7 @@ public:
     Eigen::Matrix<Scalar, 3, 3> toRotationMatrix() const {
         return this->matrix();
     }
-    static ManifoldSo3 exp(const Eigen::Matrix<Scalar, 3, 1>& omega, Scalar scale = Scalar(1)) {
+    static ManifoldSo3 exp(const Eigen::Matrix<Scalar, 3, 1>& omega, Scalar scale=Scalar(1)) {
         const Scalar halfScale = scale / Scalar(2);
         const auto cosSinc = cosSincSqrt(halfScale * halfScale * omega.squaredNorm());
         const Eigen::Matrix<Scalar, 3, 1> vector = cosSinc.second * halfScale * omega;
@@ -70,7 +67,7 @@ public:
         const Scalar scale = Scalar(2) / norm * std::atan(norm / coefficients(3));
         return scale * vector;
     }
-    void boxPlus(const Eigen::Matrix<Scalar, 3, 1>& delta, Scalar scale = Scalar(1)) {
+    void boxPlus(const Eigen::Matrix<Scalar, 3, 1>& delta, Scalar scale=Scalar(1)) {
         const Base& self = *this;
         *this = ManifoldSo3(self * static_cast<const Base&>(exp(delta, scale)));
     }
@@ -78,7 +75,7 @@ public:
         const Base product = static_cast<const Base&>(other).inverse() * static_cast<const Base&>(*this);
         result = log(ManifoldSo3(product));
     }
-    void oPlus(const Eigen::Matrix<Scalar, 3, 1>& delta, Scalar scale = Scalar(1)) {
+    void oPlus(const Eigen::Matrix<Scalar, 3, 1>& delta, Scalar scale=Scalar(1)) {
         const Base& self = *this;
         *this = ManifoldSo3(self * static_cast<const Base&>(exp(delta, scale)));
     }

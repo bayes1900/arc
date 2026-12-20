@@ -50,6 +50,9 @@ class VehicleConfig:
             reversible=reversible,
         )
 
+    def comOffsetBaseFlu(self):
+        return self.comOffsetBase * np.array([1.0, -1.0, -1.0])
+
     def rotorPositionsFlu(self):
         # Physical force application points in the base_link frame.
         return self.rotorPositions * np.array([1.0, -1.0, -1.0])

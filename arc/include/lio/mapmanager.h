@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/base.h>
+#include <base/iarc.h>
 #include <base/ikdtree.h>
 #include <lio/lioconfig.h>
 #include <lio/liotypes.h>
@@ -11,7 +11,7 @@ class IncrementalMap {
 public:
     using Tree = KdTree<LioPoint>;
 
-    explicit IncrementalMap(const LioConfig& config)
+    IncrementalMap(const LioConfig& config)
         : config_(config)
         , tree_(std::make_unique<Tree>(0.5f, 0.6f, 0.2f))
     {

@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
-
 #include <base/iarc.h>
 #include <env/sdfmap.h>
 #include <explore/grid/hgrid.h>
@@ -224,7 +222,6 @@ TEST_F(HGridTest, CostMatrixStructure) {
         }
     }
 }
-
 
 TEST_F(HGridTest, BuildGridCenters) {
     arc::HGrid grid(*map_, gridParams(), astarOptions());

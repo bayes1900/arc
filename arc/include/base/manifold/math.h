@@ -1,10 +1,6 @@
 #pragma once
 
-#include <cmath>
-#include <limits>
-#include <type_traits>
-#include <utility>
-#include <Eigen/Core>
+#include <base/iarc.h>
 #include <sophus/so3.hpp>
 
 namespace arc {

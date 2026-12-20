@@ -6,10 +6,6 @@
 
 #include <base/ros.h>
 
-#include <algorithm>
-#include <cmath>
-#include <string>
-
 #include <base/iarc.h>
 
 #include <env/depthprojector.h>
@@ -59,7 +55,7 @@ namespace arc {
 
 class ExplorationNode {
 public:
-    explicit ExplorationNode(rclcpp::Node::SharedPtr node)
+    ExplorationNode(rclcpp::Node::SharedPtr node)
         : node_(std::move(node))
         , map_(node_)
     {

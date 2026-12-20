@@ -1,10 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <numeric>
 
 #include <base/iarc.h>
 #include <explore/tsp/tsplib.h>
@@ -42,7 +37,7 @@ TEST_F(TspTest, ReportsInvalidProblem) {
     arc::TspProblem problem;
     problem.cost.resize(0, 0);
     arc::TspSolution solution;
-    arc::TspSolver solver(workDir_, "invalid");
+    arc::TspSolver solver(workDir_, "invalid", arc::TspSolver::Solver{});
     const arc::TspSolveResult result = solver.solveWithDiagnostics(problem, solution);
     EXPECT_FALSE(result.success);
     EXPECT_EQ(result.failure, arc::TspFailure::INVALID_PROBLEM);
@@ -58,7 +53,7 @@ TEST_F(TspTest, SolvesFourNodeAtsp) {
                     3.0, 2.0, 1.0, 0.0;
     problem.vehicles = 1;
 
-    arc::TspSolver solver(workDir_, "four");
+    arc::TspSolver solver(workDir_, "four", arc::TspSolver::Solver{});
     arc::TspSolution solution;
     ASSERT_TRUE(solver.solve(problem, solution));
     ASSERT_FALSE(solution.tour.empty());
@@ -93,7 +88,7 @@ TEST_F(TspTest, SolvesSixNodeAtspAgainstBruteForce) {
     problem.cost = cost;
     problem.vehicles = 1;
 
-    arc::TspSolver solver(workDir_, "six");
+    arc::TspSolver solver(workDir_, "six", arc::TspSolver::Solver{});
     arc::TspSolution solution;
     ASSERT_TRUE(solver.solve(problem, solution));
     EXPECT_NEAR(tourCost(cost, solution.tour), best, 1e-6);
@@ -112,7 +107,7 @@ TEST_F(TspTest, SolvesAcvrpWithCapacity) {
     problem.capacity = 10;
     problem.demands = {0, 4, 4, 4, 4};
 
-    arc::TspSolver solver(workDir_, "acvrp");
+    arc::TspSolver solver(workDir_, "acvrp", arc::TspSolver::Solver{});
     arc::TspSolution solution;
     ASSERT_TRUE(solver.solve(problem, solution));
     ASSERT_FALSE(solution.tours.empty());

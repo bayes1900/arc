@@ -153,11 +153,9 @@ def generate_launch_description():
     statePort = LaunchConfiguration('state_port')
     commandPort = LaunchConfiguration('command_port')
     isaacHost = LaunchConfiguration('isaac_host')
-    commandSource = LaunchConfiguration('command_source')
-    mpcBackend = LaunchConfiguration('mpc_backend')
+    aircraftType = LaunchConfiguration('aircraft_type')
     usePx4 = LaunchConfiguration('use_px4')
     px4SetpointPort = LaunchConfiguration('px4_setpoint_port')
-    px4PublishRate = LaunchConfiguration('px4_publish_rate')
     publishOdom = LaunchConfiguration('publish_odom')
     publishSensors = LaunchConfiguration('publish_sensors')
     truthOdomTopic = LaunchConfiguration('truth_odom_topic')
@@ -174,7 +172,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'config',
             default_value=defaultConfig,
-            description='Grasp node parameter file'
+            description='Grasp node nested YAML config file'
         ),
         DeclareLaunchArgument(
             'use_sim_time',
@@ -186,14 +184,9 @@ def generate_launch_description():
         DeclareLaunchArgument('detection_delay', default_value='0.0'),
         DeclareLaunchArgument('isaac_host', default_value='127.0.0.1'),
         DeclareLaunchArgument(
-            'command_source',
-            default_value='attitude',
-            description='Bridge command source: attitude or wrench'
-        ),
-        DeclareLaunchArgument(
-            'mpc_backend',
-            default_value='underact',
-            description='MPC backend: fullyact or underact'
+            'aircraft_type',
+            default_value='quadrotor',
+            description='Aircraft type: quadrotor or full_act'
         ),
         DeclareLaunchArgument(
             'use_px4',
@@ -204,16 +197,6 @@ def generate_launch_description():
             'px4_setpoint_port',
             default_value='45670',
             description='UDP port for normalized wrench setpoints'
-        ),
-        DeclareLaunchArgument(
-            'px4_publish_rate',
-            default_value='100.0',
-            description='PX4 setpoint publish rate'
-        ),
-        DeclareLaunchArgument(
-            'px4_agent_port',
-            default_value='8888',
-            description='MicroXRCEAgent UDP port'
         ),
         DeclareLaunchArgument(
             'target_bridge',
@@ -268,34 +251,9 @@ def generate_launch_description():
             description='Broadcast the LIO world -> base transform'
         ),
         DeclareLaunchArgument(
-            'lio_velocity_filter_alpha',
-            default_value='1.0',
-            description='LIO linear twist low-pass alpha (1.0 disables)'
-        ),
-        DeclareLaunchArgument(
-            'lio_velocity_filter_degraded_alpha',
-            default_value='0.0',
-            description='LIO linear twist alpha while scan matching is degraded'
-        ),
-        DeclareLaunchArgument(
-            'lio_degraded_effective_points',
-            default_value='0',
-            description='Effective scan points below which LIO is degraded'
-        ),
-        DeclareLaunchArgument(
-            'lio_degraded_match_residual',
-            default_value='1e9',
-            description='Mean scan residual above which LIO is degraded'
-        ),
-        DeclareLaunchArgument(
             'grasp_lio_status_topic',
             default_value='',
             description='LIO health topic consumed by the grasp safety monitor'
-        ),
-        DeclareLaunchArgument(
-            'done_mpc_hold',
-            default_value='false',
-            description='Keep running MPC hold after the mission reaches DONE'
         ),
         DeclareLaunchArgument(
             'truth_odom_topic',
@@ -331,7 +289,7 @@ def generate_launch_description():
                 'state_port': ParameterValue(statePort, value_type=int),
                 'command_port': ParameterValue(commandPort, value_type=int),
                 'isaac_host': isaacHost,
-                'command_source': commandSource,
+                'aircraft_type': aircraftType,
                 'use_sim_time': False,
                 'publish_sim_stamp': ParameterValue(useSimTime, value_type=bool),
                 'publish_odom': ParameterValue(publishOdom, value_type=bool),
@@ -366,7 +324,7 @@ def generate_launch_description():
             ],
         ),
         ExecuteProcess(
-            cmd=['MicroXRCEAgent', 'udp4', '-p', LaunchConfiguration('px4_agent_port')],
+            cmd=['MicroXRCEAgent', 'udp4', '-p', '8888'],
             condition=IfCondition(usePx4),
             output='screen',
         ),
@@ -382,7 +340,7 @@ def generate_launch_description():
                     parameters=[{
                         'setpointPort': ParameterValue(px4SetpointPort, value_type=int),
                         'recvHost': '127.0.0.1',
-                        'publishRate': ParameterValue(px4PublishRate, value_type=float),
+                        'publishRate': 100.0,
                         'poseTopic': '/fmu/out/vehicle_attitude',
                     }],
                 ),
@@ -393,11 +351,10 @@ def generate_launch_description():
             executable='grasp_node',
             name='grasp_node',
             output='screen',
-            parameters=[configFile, {
-                'mpc_backend': mpcBackend,
+            parameters=[{
+                'config_file': ParameterValue(configFile, value_type=str),
+                'aircraft_type': aircraftType,
                 'use_sim_time': ParameterValue(useSimTime, value_type=bool),
-                'done_mpc_hold': ParameterValue(
-                    LaunchConfiguration('done_mpc_hold'), value_type=bool),
                 'lio_status_topic': LaunchConfiguration('grasp_lio_status_topic'),
                 'task_type': LaunchConfiguration('task_type'),
             }],
