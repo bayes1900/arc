@@ -38,6 +38,7 @@ public:
         sample = sample_;
         return true;
     }
+
 private:
     mutable std::mutex mutex_;
     ActuatorWrenchSample sample_;

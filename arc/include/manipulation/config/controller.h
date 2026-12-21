@@ -29,13 +29,14 @@ struct HoverConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {positionGain, "controller.hover.position_gain"},
-                {velocityGain, "controller.hover.velocity_gain"},
-                {maxAcceleration, "controller.hover.max_acceleration"},
-                {attitudeGain, "controller.hover.attitude_gain"},
-                {rateGain, "controller.hover.rate_gain"},
-                {attitudeKi, "controller.hover.attitude_ki"},
-                {attitudeIntegralLimit, "controller.hover.attitude_integral_limit"}}) {
+            {positionGain, "controller.hover.position_gain"},
+            {velocityGain, "controller.hover.velocity_gain"},
+            {maxAcceleration, "controller.hover.max_acceleration"},
+            {attitudeGain, "controller.hover.attitude_gain"},
+            {rateGain, "controller.hover.rate_gain"},
+            {attitudeKi, "controller.hover.attitude_ki"},
+            {attitudeIntegralLimit, "controller.hover.attitude_integral_limit"}}
+        ) {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(positionGain >= 0.0, "controller.hover.position_gain must be >= 0");

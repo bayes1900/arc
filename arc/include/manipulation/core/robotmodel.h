@@ -490,16 +490,13 @@ private:
             const Mat3d rotation = frame.linear();
             const Mat3d bodyInertia = rotation * body.inertiaLink * rotation.transpose();
             const Vec3d d = center - com;
-            inertia += bodyInertia + body.mass * (d.squaredNorm() * Mat3d::Identity()
-                - d * d.transpose());
+            inertia += bodyInertia + body.mass * (d.squaredNorm() * Mat3d::Identity() - d * d.transpose());
             if (totalMass <= 1e-9) {
                 continue;
             }
             for (int k = 0; k < 4; ++ k) {
                 if ((body.jointMask & static_cast<uint8_t>(1u << static_cast<unsigned>(k))) != 0) {
-                    comJacobian.col(k) += (body.mass / totalMass)
-                        * frames.jointAxes[static_cast<size_t>(k)].cross(
-                            center - frames.jointPositions[static_cast<size_t>(k)]);
+                    comJacobian.col(k) += (body.mass / totalMass) * frames.jointAxes[static_cast<size_t>(k)].cross(center - frames.jointPositions[static_cast<size_t>(k)]);
                 }
             }
         }
@@ -510,9 +507,7 @@ private:
             if (totalMass > 1e-9) {
                 for (int k = 0; k < 4; ++ k) {
                     if ((toolJointMask_ & static_cast<uint8_t>(1u << static_cast<unsigned>(k))) != 0) {
-                        comJacobian.col(k) += (mass / totalMass)
-                            * frames.jointAxes[static_cast<size_t>(k)].cross(
-                                center - frames.jointPositions[static_cast<size_t>(k)]);
+                        comJacobian.col(k) += (mass / totalMass) * frames.jointAxes[static_cast<size_t>(k)].cross(center - frames.jointPositions[static_cast<size_t>(k)]);
                     }
                 }
             }
@@ -602,12 +597,10 @@ private:
                 throw std::runtime_error("robot URDF rotor axis invalid: " + rotor.name);
             }
             rotor.axis.normalize();
-            if (node->QueryDoubleAttribute("km", &rotor.km) == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE
-                || !std::isfinite(rotor.km)) {
+            if (node->QueryDoubleAttribute("km", &rotor.km) == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE || !std::isfinite(rotor.km)) {
                 throw std::runtime_error("robot URDF rotor km invalid: " + rotor.name);
             }
-            if (node->QueryDoubleAttribute("max_thrust", &rotor.maxThrust) == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE
-                || !std::isfinite(rotor.maxThrust) || rotor.maxThrust <= 0.0) {
+            if (node->QueryDoubleAttribute("max_thrust", &rotor.maxThrust) == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE || !std::isfinite(rotor.maxThrust) || rotor.maxThrust <= 0.0) {
                 throw std::runtime_error("robot URDF rotor max_thrust invalid: " + rotor.name);
             }
             rotors_.push_back(rotor);

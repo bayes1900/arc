@@ -166,15 +166,12 @@ private:
         const double effectiveDt = std::clamp(dt, 0.0, params_.maxPredictionHorizon);
         const TaskTarget predicted = predictedAt_(measurement.stamp);
         const double positionJump = (measurement.pose.translation() - predicted.pose.translation()).norm();
-        const double allowedPosition = params_.maxPositionJump
-            + 2.0 * filtered_.linearVelocity.norm() * effectiveDt;
+        const double allowedPosition = params_.maxPositionJump + 2.0 * filtered_.linearVelocity.norm() * effectiveDt;
         if (positionJump > allowedPosition) {
             return true;
         }
-        const Vec3d orientationJump = misc::rotationError(
-            measurement.pose.linear(), predicted.pose.linear());
-        const double allowedOrientation = params_.maxOrientationJump
-            + 2.0 * filtered_.angularVelocity.norm() * effectiveDt;
+        const Vec3d orientationJump = misc::rotationError(measurement.pose.linear(), predicted.pose.linear());
+        const double allowedOrientation = params_.maxOrientationJump + 2.0 * filtered_.angularVelocity.norm() * effectiveDt;
         return orientationJump.norm() > allowedOrientation;
     }
 

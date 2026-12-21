@@ -32,7 +32,7 @@ public:
     }
     Vec6d reactionWrench(const Vec4d& joint, const Vec4d& jointVelocity, const Vec4d& jointAcceleration, const Vec3d& gravityBase) const {
         const bool hasPayload = payloadMass_ > 1e-9;
-        const KinematicsSnapshot center = snapshot_(joint, hasPayload);
+        const KinematicsSnapshot center = snapshot_(joint);
         const double speed = jointVelocity.norm();
         const double step = 1e-4;
         const bool moving = speed > 1e-12;
@@ -41,8 +41,8 @@ public:
         const KinematicsSnapshot* minus = &center;
         if (moving) {
             const Vec4d delta = (step / speed) * jointVelocity;
-            buffers[0] = snapshot_(joint + delta, hasPayload);
-            buffers[1] = snapshot_(joint - delta, hasPayload);
+            buffers[0] = snapshot_(joint + delta);
+            buffers[1] = snapshot_(joint - delta);
             plus = &buffers[0];
             minus = &buffers[1];
         }
@@ -73,7 +73,7 @@ public:
     }
 
 private:
-    KinematicsSnapshot snapshot_(const Vec4d& joint, bool includePayload) const {
+    KinematicsSnapshot snapshot_(const Vec4d& joint) const {
         const ArmKinematics kinematics = model_.armKinematics(joint);
         KinematicsSnapshot snapshot;
         snapshot.jointPositions = kinematics.jointPositions;
@@ -92,9 +92,7 @@ private:
                 snapshot.linkAngularJacobians[index].col(j) = kinematics.jointAxes[jointIndex];
             }
         }
-        if (includePayload) {
-            snapshot.payloadCenter = kinematics.toolPose.translation();
-        }
+        snapshot.payloadCenter = kinematics.toolPose.translation();
         return snapshot;
     }
     Eigen::Matrix<double, 3, 4> payloadJacobian_(const Vec3d& center, const KinematicsSnapshot& snapshot) const {

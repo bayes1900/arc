@@ -11,9 +11,7 @@ public:
     GoalBuilder(const RobotModel& model, const Vec4d& homeJoint, double minBaseHeight)
         : minBaseHeight_(minBaseHeight)
     {
-        if (!homeJoint.allFinite()
-            || (homeJoint.array() < model.jointMin().array()).any()
-            || (homeJoint.array() > model.jointMax().array()).any()) {
+        if (!homeJoint.allFinite() || (homeJoint.array() < model.jointMin().array()).any() || (homeJoint.array() > model.jointMax().array()).any()) {
             throw std::invalid_argument("home_joint outside URDF limits");
         }
         const Eigen::Isometry3d toolInBase = model.baseToTool(homeJoint);
@@ -47,13 +45,13 @@ public:
         if (!target.isFinite() || !task.eeOffset.allFinite()
             || !task.goal.targetOffset.matrix().allFinite()
             || !task.goal.approachAxisInTarget.allFinite()
-            || !std::isfinite(nominalBaseYaw)) {
+            || !std::isfinite(nominalBaseYaw)
+        ) {
             return false;
         }
         TaskGoal candidate;
         candidate.toolPose = desiredToolPose(target, task, nominalBaseYaw);
-        if (!candidate.toolPose.matrix().allFinite()
-            || !desiredBasePose_(candidate.toolPose, candidate.basePose)) {
+        if (!candidate.toolPose.matrix().allFinite() || !desiredBasePose_(candidate.toolPose, candidate.basePose)) {
             return false;
         }
         const Vec3d toolLever = candidate.toolPose.translation() - target.pose.translation();
@@ -68,18 +66,19 @@ public:
                 const double angle = 1e-6;
                 const Eigen::AngleAxisd delta(angle, target.angularVelocity / speed);
                 perturbed.pose.linear() = delta.toRotationMatrix() * target.pose.linear();
-                const Eigen::Isometry3d perturbedGoal =
-                    desiredToolPose(perturbed, task, nominalBaseYaw);
-                candidate.toolAngularVelocity = misc::rotationError(
-                    perturbedGoal.linear(), candidate.toolPose.linear()) * (speed / angle);
+                const Eigen::Isometry3d perturbedGoal = desiredToolPose(perturbed, task, nominalBaseYaw);
+                candidate.toolAngularVelocity = misc::rotationError(perturbedGoal.linear(), candidate.toolPose.linear()) * (speed / angle);
             }
         }
         const double baseYawRate = task.goal.lockTargetYaw ? 0.0 : target.angularVelocity.z();
         const Vec3d baseLever = candidate.toolPose.translation() - candidate.basePose.translation();
         candidate.baseYawRate = baseYawRate;
         candidate.baseVelocity = candidate.toolVelocity - Vec3d(0.0, 0.0, baseYawRate).cross(baseLever);
-        if (!candidate.toolVelocity.allFinite() || !candidate.toolAngularVelocity.allFinite()
-            || !candidate.baseVelocity.allFinite() || !candidate.basePose.matrix().allFinite()) {
+        if (!candidate.toolVelocity.allFinite()
+            || !candidate.toolAngularVelocity.allFinite()
+            || !candidate.baseVelocity.allFinite()
+            || !candidate.basePose.matrix().allFinite()
+        ) {
             return false;
         }
         goal = candidate;

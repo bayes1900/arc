@@ -19,9 +19,7 @@ public:
         command.joint = state.jointPosition.allFinite() ? state.jointPosition : Vec4d::Zero();
         command.gripper = std::isfinite(state.gripper) ? state.gripper : 1.0;
         command.force = hoverForce_(state, mass, position);
-        if (state.orientation.coeffs().allFinite()
-            && state.orientation.squaredNorm() > 1e-6
-            && command.force.allFinite() && command.force.norm() > 1e-6) {
+        if (state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-6 && command.force.allFinite() && command.force.norm() > 1e-6) {
             const Eigen::Quaterniond orientation = state.orientation.normalized();
             const Vec3d rpy = misc::rpyFromQuaternion(orientation);
             const Eigen::Quaterniond desired = orientationFromForce_(command.force, rpy[2]);
