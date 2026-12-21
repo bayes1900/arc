@@ -37,8 +37,6 @@ Published topics:
 
 - `odom_world` (`nav_msgs/Odometry`)
 - `joint_states` (`sensor_msgs/JointState`)
-- `actuator/wrench` (`arcmsgs/ActuatorWrench`) — actual rotor force (world) and
-  torque (body) from the plant
 - `sim/wrench_truth` (`arcmsgs/ActuatorWrench`) — injected disturbance truth
 - TF `world -> base_link`
 
@@ -79,10 +77,6 @@ while simulation_app.is_running():
         jointPosition=arm_joint_positions,
         jointVelocity=arm_joint_velocities,
         gripper=gripper_position,
-        actuatorWrench={
-            "force_world": net_rotor_force_world,
-            "torque_body": net_rotor_torque_body,
-        },
         disturbanceTruth=injected_disturbance_or_None,
     )
 ```
@@ -294,7 +288,6 @@ Monitoring topics:
 
 - `grasp/wrench` (`arcmsgs/WrenchEstimate`) — applied estimate, `backend=0`
   analytic, `backend=1` MHE, plus solver time and validity
-- `actuator/wrench` — measured rotor wrench used as the estimator input
 - `sim/wrench_truth` — disturbance injected by the plant
 
 Inject a step force (world frame) during regression:

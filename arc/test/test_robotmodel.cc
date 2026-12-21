@@ -106,6 +106,34 @@ TEST(RobotModelTest, ArmLinkInertiasComeFromUrdf) {
     EXPECT_GT(links[0].inertia(0, 0), 0.0);
 }
 
+TEST(RobotModelTest, RotorWrenchAndProjectionRespectMaxThrust) {
+    const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::Vec3d com = kinematics.wholeBodyParameters(
+        arc::Vec4d(0.0, 1.4, 1.3, 1.4), 0.0).com;
+    arc::WrenchCommand command;
+    command.force = arc::Vec3d(0.0, 0.0, 200.0);
+    command.torque = arc::Vec3d(20.0, 0.0, 0.0);
+    arc::WrenchCommand projected;
+    ASSERT_TRUE(kinematics.projectWrench(command, com, Eigen::Quaterniond::Identity(), projected));
+    EXPECT_TRUE(projected.force.allFinite());
+    EXPECT_TRUE(projected.torque.allFinite());
+    arc::Vec6d wrench = arc::Vec6d::Zero();
+    wrench.head<3>() = projected.force;
+    wrench.tail<3>() = projected.torque;
+    arc::Vec4d thrusts = arc::Vec4d::Zero();
+    ASSERT_TRUE(kinematics.rotorThrusts(wrench, com, thrusts));
+    for (int i = 0; i < 4; ++ i) {
+        EXPECT_GE(thrusts[i], -1e-6);
+        EXPECT_LE(thrusts[i], kinematics.rotors()[static_cast<size_t>(i)].maxThrust + 1e-6);
+    }
+    EXPECT_TRUE(kinematics.rotorWrench(thrusts, com).isApprox(wrench, 1e-6));
+
+    const double hoverThrust = 4.4069 * 9.81 / 4.0;
+    const arc::Vec4d equalThrusts = arc::Vec4d::Constant(hoverThrust);
+    const arc::Vec6d hoverWrench = kinematics.rotorWrench(equalThrusts, com);
+    EXPECT_NEAR(hoverWrench.z(), 4.4069 * 9.81, 1e-6);
+}
+
 TEST(RobotModelTest, ArmParametersComeFromUrdf) {
     const arc::RobotModel model(arc_test::urdfPath());
     const std::array<std::string, 4> expectedNames = {

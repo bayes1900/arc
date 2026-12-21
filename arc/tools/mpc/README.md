@@ -26,7 +26,7 @@ runtime mass/CoM/inertia and gravity passed as acados parameters. The runtime
 whole-body CoM Jacobian is passed as the 12-value `comJacobian` parameter
 (immediately after `actuatorTimeConstant`, before `uPrev`); the EE velocity
 cost uses `(eeJacobian - comJacobian) * jointVelocity`. Physical state/control
-bounds and the UnderAct rotor-torque constraint are runtime configuration
+bounds and per-rotor thrust limits are runtime configuration
 (`mpc.constraints.*` / `ArmConfig` / URDF) written by the C++ wrappers when the
 solver is initialized; the generated solver only reserves the constraint layout
 and internal numerical bounds. Runtime C++ uses the same URDF through KDL in

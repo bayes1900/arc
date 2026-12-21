@@ -45,5 +45,3 @@ tasks:
 wrench:
   enabled: true
   backend: mhe
-  actuator:
-    enabled: true

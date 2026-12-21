@@ -7,49 +7,49 @@
 #include <manipulation/mpc/backend.h>
 #include <manipulation/mpc/common.h>
 #include <manipulation/mpc/modelparams.h>
-#include <acados_solver_ocp_uam_mpc_49e56041.h>
+#include <acados_solver_ocp_uam_mpc_f9d3dead.h>
 
 namespace arc {
 
 namespace uam_mpc_generated {
 
-using SolverCapsule = ocp_uam_mpc_49e56041_solver_capsule;
+using SolverCapsule = ocp_uam_mpc_f9d3dead_solver_capsule;
 
-constexpr int NX = OCP_UAM_MPC_49E56041_NX;
-constexpr int NU = OCP_UAM_MPC_49E56041_NU;
-constexpr int NP = OCP_UAM_MPC_49E56041_NP;
-constexpr int N = OCP_UAM_MPC_49E56041_N;
+constexpr int NX = OCP_UAM_MPC_F9D3DEAD_NX;
+constexpr int NU = OCP_UAM_MPC_F9D3DEAD_NU;
+constexpr int NP = OCP_UAM_MPC_F9D3DEAD_NP;
+constexpr int N = OCP_UAM_MPC_F9D3DEAD_N;
 static_assert(N == kMpcHorizon, "acados horizon must match kMpcHorizon");
 static_assert(NX == mpc_layout::FULLYACT_NX, "unexpected FullyAct NX");
 static_assert(NU == mpc_layout::FULLYACT_NU, "unexpected FullyAct NU");
 static_assert(NP == mpc_layout::FULLYACT_NP, "unexpected FullyAct NP");
 
 inline SolverCapsule* createCapsule() {
-    return ocp_uam_mpc_49e56041_acados_create_capsule();
+    return ocp_uam_mpc_f9d3dead_acados_create_capsule();
 }
 
 inline int createSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_49e56041_acados_create(capsule);
+    return ocp_uam_mpc_f9d3dead_acados_create(capsule);
 }
 
 inline int freeSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_49e56041_acados_free(capsule);
+    return ocp_uam_mpc_f9d3dead_acados_free(capsule);
 }
 
 inline int freeCapsule(SolverCapsule* capsule) {
-    return ocp_uam_mpc_49e56041_acados_free_capsule(capsule);
+    return ocp_uam_mpc_f9d3dead_acados_free_capsule(capsule);
 }
 
 inline int reset(SolverCapsule* capsule) {
-    return ocp_uam_mpc_49e56041_acados_reset(capsule, 1, 1, 1, 1);
+    return ocp_uam_mpc_f9d3dead_acados_reset(capsule, 1, 1, 1, 1);
 }
 
 inline int updateParams(SolverCapsule* capsule, int stage, double* params) {
-    return ocp_uam_mpc_49e56041_acados_update_params(capsule, stage, params, NP);
+    return ocp_uam_mpc_f9d3dead_acados_update_params(capsule, stage, params, NP);
 }
 
 inline int solve(SolverCapsule* capsule) {
-    return ocp_uam_mpc_49e56041_acados_solve(capsule);
+    return ocp_uam_mpc_f9d3dead_acados_solve(capsule);
 }
 
 } // namespace uam_mpc_generated
@@ -92,13 +92,17 @@ public:
         , forceActual_(Vec3d::Zero())
         , torqueActual_(Vec3d::Zero())
         , hasActualState_(false)
-    {}
+    {
+        validateRotors_();
+    }
     FullyAct(const ManipulationConfig& config, const RobotModel& robotModel)
         : Base(config, &robotModel)
         , forceActual_(Vec3d::Zero())
         , torqueActual_(Vec3d::Zero())
         , hasActualState_(false)
-    {}
+    {
+        validateRotors_();
+    }
     using MpcSolver::solve;
     using MpcSolver::warmUp;
     bool solve(const UamState& state, const MpcReferenceSequence& sequence, WrenchCommand& command) override {
@@ -109,24 +113,35 @@ public:
         return solveFlow_<FullyAct>(state, sequence, command, false);
     }
     void setAppliedCommand(const WrenchCommand& command) override {
-        if (!command.force.allFinite() || !command.torque.allFinite()
-            || !command.joint.allFinite()) {
+        const Vec3d bodyForce = hasSolveOrientation_
+            ? lastSolveOrientation_.conjugate() * command.force
+            : command.force;
+        Vec6d target = Vec6d::Zero();
+        target.head<3>() = bodyForce;
+        target.tail<3>() = command.torque;
+        Vec4d solved = Vec4d::Zero();
+        if (!robotModel_.rotorThrusts(target, com_, solved)) {
             return;
-        }
-        for (int i = 0; i < 3; ++ i) {
-            uPrev_[i] = command.force[i];
-            uPrev_[3 + i] = command.torque[i];
         }
         const Vec4d joint = command.joint.cwiseMax(robotModel_.jointMin())
             .cwiseMin(robotModel_.jointMax());
         for (int i = 0; i < 4; ++ i) {
-            uPrev_[6 + i] = joint[i];
+            uPrev_[i] = std::clamp(solved[i], 0.0, rotorMaxThrust_(i));
+            uPrev_[4 + i] = joint[i];
         }
         hasLastCommand_ = true;
     }
 
 private:
     friend class MpcBackendBase<FullyActApi>;
+    void validateRotors_() const {
+        if (robotModel_.rotors().size() != 4U) {
+            throw std::runtime_error("fully actuated MPC requires exactly 4 rotors");
+        }
+    }
+    double rotorMaxThrust_(int index) const {
+        return robotModel_.rotors()[static_cast<size_t>(index)].maxThrust;
+    }
     void ensureActualState_() {
         if (!hasActualState_) {
             forceActual_ = -mass_ * gravity_;
@@ -138,11 +153,10 @@ private:
         ensureActualState_();
         if (!hasLastCommand_) {
             uPrev_.fill(0.0);
-            for (int i = 0; i < 3; ++ i) {
-                uPrev_[i] = -mass_ * gravity_[i];
-            }
+            const double each = mass_ * gravity_.norm() / 4.0;
             for (int i = 0; i < 4; ++ i) {
-                uPrev_[6 + i] = state.jointPosition[i];
+                uPrev_[i] = std::clamp(each, 0.0, rotorMaxThrust_(i));
+                uPrev_[4 + i] = state.jointPosition[i];
             }
         }
     }
@@ -174,15 +188,23 @@ private:
         hasWarmStart_ = true;
     }
     void commitOutput_(
-        const UamState&,
+        const UamState& state,
         double dt,
         std::array<double, uam_mpc_generated::NU>& uCommand,
         WrenchCommand& command
     ) {
-        const Vec4d armCommand = applyFilteredControl_<6>(uCommand, dt);
+        const Vec4d armCommand = applyFilteredControl_<4>(uCommand, dt);
         const double actAlpha = actuatorAlpha_(dt);
-        const Vec3d forceCommand(uCommand[0], uCommand[1], uCommand[2]);
-        const Vec3d torqueCommand(uCommand[3], uCommand[4], uCommand[5]);
+        Vec4d commandRotor = Vec4d::Zero();
+        for (int i = 0; i < 4; ++ i) {
+            commandRotor[i] = std::clamp(uCommand[i], 0.0, rotorMaxThrust_(i));
+        }
+        const Eigen::Quaterniond orientation = MpcCommon::normalizedQuaternion(state.orientation);
+        lastSolveOrientation_ = orientation;
+        hasSolveOrientation_ = true;
+        const Vec6d wrench = robotModel_.rotorWrench(commandRotor, com_);
+        const Vec3d forceCommand = orientation * wrench.head<3>();
+        const Vec3d torqueCommand = wrench.tail<3>();
         forceActual_ += actAlpha * (forceCommand - forceActual_);
         torqueActual_ += actAlpha * (torqueCommand - torqueActual_);
         command.force = forceCommand;
@@ -195,37 +217,28 @@ private:
         forceActual_.setZero();
         torqueActual_.setZero();
         hasActualState_ = false;
+        lastSolveOrientation_ = Eigen::Quaterniond::Identity();
+        hasSolveOrientation_ = false;
     }
     void applyConstraintBounds_() override {
         if (capsule_ == nullptr) {
             return;
         }
-        const MpcConstraintConfig& constraints = config_.mpc.constraints;
         const Vec4d& jointMin = robotModel_.jointMin();
         const Vec4d& jointMax = robotModel_.jointMax();
         std::array<double, uam_mpc_generated::NU> lbu{};
         std::array<double, uam_mpc_generated::NU> ubu{};
-        for (int i = 0; i < 3; ++ i) {
-            lbu[i] = -constraints.maxForce;
-            ubu[i] = constraints.maxForce;
-            lbu[3 + i] = -constraints.maxTorque;
-            ubu[3 + i] = constraints.maxTorque;
-        }
         for (int i = 0; i < 4; ++ i) {
-            lbu[6 + i] = jointMin[i];
-            ubu[6 + i] = jointMax[i];
+            lbu[i] = 0.0;
+            ubu[i] = rotorMaxThrust_(i);
+            lbu[4 + i] = jointMin[i];
+            ubu[4 + i] = jointMax[i];
         }
         applyInputBounds_(lbu, ubu);
         std::array<double, uam_mpc_generated::NX> lbx{};
         std::array<double, uam_mpc_generated::NX> ubx{};
         readStateBounds_(lbx, ubx);
         setCommonStateBounds_(lbx, ubx, jointMin, jointMax);
-        for (int i = 0; i < 3; ++ i) {
-            lbx[mpc_layout::STATE_ACTUATOR + i] = -constraints.maxActualForce;
-            ubx[mpc_layout::STATE_ACTUATOR + i] = constraints.maxActualForce;
-            lbx[mpc_layout::STATE_ACTUATOR + 3 + i] = -constraints.maxActualTorque;
-            ubx[mpc_layout::STATE_ACTUATOR + 3 + i] = constraints.maxActualTorque;
-        }
         applyStateBounds_(lbx, ubx);
     }
 
@@ -233,6 +246,8 @@ private:
     Vec3d torqueActual_;
     bool hasActualState_;
     bool hasWarmStart_{false};
+    Eigen::Quaterniond lastSolveOrientation_{1.0, 0.0, 0.0, 0.0};
+    bool hasSolveOrientation_{false};
 };
 
 } // arc

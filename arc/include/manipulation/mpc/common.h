@@ -15,28 +15,18 @@ public:
     static constexpr double DISTURBANCE_TORQUE_LIMIT = 20.0;
 
     static double filterAlpha(double gain, double controlDt, double dt) {
-        if (!std::isfinite(controlDt) || !(controlDt > 0.0)) {
-            return 1.0;
-        }
-        if (!std::isfinite(dt) || !(dt > 0.0)) {
-            dt = controlDt;
-        }
         if (gain <= 0.0 || gain >= 1.0) {
             return 1.0;
         }
         const double timeConstant = -controlDt / std::log(1.0 - gain);
-        const double alpha = 1.0 - std::exp(-dt / timeConstant);
-        return std::isfinite(alpha) ? std::clamp(alpha, 0.0, 1.0) : 1.0;
+        return 1.0 - std::exp(-dt / timeConstant);
     }
     static Eigen::Quaterniond normalizedQuaternion(const Eigen::Quaterniond& input) {
+        const double norm = input.norm();
+        if (!(norm > 1e-4) || !std::isfinite(norm)) {
+            return Eigen::Quaterniond::Identity();
+        }
         Eigen::Quaterniond result = input;
-        if (!result.coeffs().allFinite()) {
-            return Eigen::Quaterniond::Identity();
-        }
-        const double norm = result.norm();
-        if (!std::isfinite(norm) || norm < 1e-4) {
-            return Eigen::Quaterniond::Identity();
-        }
         result.coeffs() /= norm;
         if (result.w() < 0.0) {
             result.coeffs() *= -1.0;
@@ -202,29 +192,21 @@ public:
         applyConstraintBounds_();
     }
     void setModelParameters(double mass, const Vec3d& com, const Mat3d& inertia) override {
-        if (!std::isfinite(mass) || !(mass > 0.0) || !com.allFinite()
-            || !misc::isSymmetricPositiveDefinite(inertia)) {
-            return;
-        }
         mass_ = mass;
         com_ = com;
         inertia_ = inertia;
     }
     void setComVelocityBody(const Vec3d& velocityBody) override {
-        if (velocityBody.allFinite()) {
-            comVelocityBody_ = velocityBody;
-        }
+        comVelocityBody_ = velocityBody;
     }
     void setComJacobian(const Eigen::Matrix<double, 3, 4>& jacobian) override {
-        if (jacobian.allFinite()) {
-            comJacobian_ = jacobian;
-        }
+        comJacobian_ = jacobian;
     }
     void setMeasuredDt(double dt) override {
-        measuredDt_ = std::isfinite(dt) && dt > 0.0 ? dt : controlDt_;
+        measuredDt_ = dt;
     }
     void setDisturbanceEstimate(const WrenchEstimate& estimate) override {
-        if (estimate.valid && estimate.forceWorld.allFinite() && estimate.torqueBody.allFinite()) {
+        if (estimate.valid) {
             fExtW_ = estimate.forceWorld.cwiseMax(Vec3d::Constant(-MpcCommon::DISTURBANCE_FORCE_LIMIT))
                 .cwiseMin(Vec3d::Constant(MpcCommon::DISTURBANCE_FORCE_LIMIT));
             tauExt_ = estimate.torqueBody.cwiseMax(Vec3d::Constant(-MpcCommon::DISTURBANCE_TORQUE_LIMIT))
@@ -235,11 +217,11 @@ public:
         }
     }
     void setModelErrorWrench(const Vec3d& forceWorld, const Vec3d& torqueBody) override {
-        modelErrorForce_ = forceWorld.allFinite() ? forceWorld : Vec3d::Zero();
-        modelErrorTorque_ = torqueBody.allFinite() ? torqueBody : Vec3d::Zero();
+        modelErrorForce_ = forceWorld;
+        modelErrorTorque_ = torqueBody;
     }
     void setArmReactionTorque(const Vec3d& torque) override {
-        armTorque_ = torque.allFinite() ? torque : Vec3d::Zero();
+        armTorque_ = torque;
     }
     int lastStatus() const override {
         return lastStatus_;
@@ -309,8 +291,7 @@ protected:
     double actuatorAlpha_(double dt) const {
         const double tau = std::max(1e-4,
             config_.mpc.actuatorTimeConstant + config_.mpc.actuationLatency);
-        const double step = std::isfinite(dt) && dt > 0.0 ? dt : controlDt_;
-        return 1.0 - std::exp(-step / tau);
+        return 1.0 - std::exp(-dt / tau);
     }
     std::array<double, Api::NX> makeCommonState_(const UamState& state) {
         std::array<double, Api::NX> x{};

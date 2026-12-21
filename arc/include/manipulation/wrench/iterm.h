@@ -28,11 +28,8 @@ public:
         if (!config_.enabled) {
             return;
         }
-        if (!std::isfinite(dt) || !(dt > 0.0)
-            || !targetPosition.allFinite() || !position.allFinite()
-            || !targetOrientation.coeffs().allFinite() || !orientation.coeffs().allFinite()
-            || targetOrientation.squaredNorm() < 1e-9 || orientation.squaredNorm() < 1e-9
-        ) {
+        if (!targetPosition.allFinite() || !position.allFinite()
+            || !targetOrientation.coeffs().allFinite() || !orientation.coeffs().allFinite()) {
             reset();
             return;
         }
@@ -70,16 +67,11 @@ private:
                 continue;
             }
             integral[axis] += 0.5 * dt * (error[axis] + lastError[axis]);
-            const double bound = std::max(0.0, limits[axis]);
+            const double bound = limits[axis];
             const double clipped = std::clamp(gain * integral[axis], -bound, bound);
             integral[axis] = clipped / gain;
             output[axis] = clipped;
             lastError[axis] = error[axis];
-        }
-        if (!integral.allFinite() || !output.allFinite()) {
-            integral.setZero();
-            lastError.setZero();
-            output.setZero();
         }
     }
 

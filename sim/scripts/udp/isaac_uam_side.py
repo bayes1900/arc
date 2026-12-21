@@ -65,7 +65,6 @@ class IsaacUamSide:
         gripper,
         objectPose=None,
         seq=0,
-        actuatorWrench=None,
         disturbanceTruth=None,
     ):
         self.stateSender.send(
@@ -79,7 +78,6 @@ class IsaacUamSide:
             gripper,
             objectPose,
             seq,
-            actuatorWrench,
             disturbanceTruth,
         )
 

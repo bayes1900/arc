@@ -88,19 +88,11 @@ struct MpcIntegralConfig {
 };
 
 struct MpcConstraintConfig {
-    double maxForce{150.0};
-    double maxTorque{10.0};
-    double maxActualForce{150.0};
-    double maxActualTorque{20.0};
     double maxLinearVelocity{4.0};
     double maxAngularVelocity{3.0};
     double maxJointVelocity{3.0};
 
     void readYaml(const YamlReader& section) {
-        section.read("max_force", maxForce);
-        section.read("max_torque", maxTorque);
-        section.read("max_actual_force", maxActualForce);
-        section.read("max_actual_torque", maxActualTorque);
         section.read("max_linear_velocity", maxLinearVelocity);
         section.read("max_angular_velocity", maxAngularVelocity);
         section.read("max_joint_velocity", maxJointVelocity);
@@ -108,18 +100,11 @@ struct MpcConstraintConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {maxForce, "mpc.constraints.max_force"}, {maxTorque, "mpc.constraints.max_torque"},
-                {maxActualForce, "mpc.constraints.max_actual_force"},
-                {maxActualTorque, "mpc.constraints.max_actual_torque"},
                 {maxLinearVelocity, "mpc.constraints.max_linear_velocity"},
                 {maxAngularVelocity, "mpc.constraints.max_angular_velocity"},
                 {maxJointVelocity, "mpc.constraints.max_joint_velocity"}}) {
             misc::requireFinite(item.first, item.second);
         }
-        misc::require(maxForce >= 0.0, "mpc.constraints.max_force must be >= 0");
-        misc::require(maxTorque >= 0.0, "mpc.constraints.max_torque must be >= 0");
-        misc::require(maxActualForce >= maxForce, "mpc.constraints.max_actual_force must be >= max_force");
-        misc::require(maxActualTorque >= maxTorque, "mpc.constraints.max_actual_torque must be >= max_torque");
         misc::require(maxLinearVelocity > 0.0, "mpc.constraints.max_linear_velocity must be > 0");
         misc::require(maxAngularVelocity > 0.0, "mpc.constraints.max_angular_velocity must be > 0");
         misc::require(maxJointVelocity > 0.0, "mpc.constraints.max_joint_velocity must be > 0");
@@ -144,10 +129,8 @@ struct MpcUnderActConfig {
     void validate() const {
         misc::requireFinite(maxWarmStartAge, "mpc.underact.max_warm_start_age");
         misc::require(maxWarmStartAge >= 0.0, "mpc.underact.max_warm_start_age must be >= 0");
-        misc::require(maxShiftStages >= 0 && maxShiftStages <= kMpcHorizon - 1,
-            "mpc.underact.max_shift_stages must be in [0, kMpcHorizon - 1]");
-        misc::require(maxConsecutiveFailures >= 1,
-            "mpc.underact.max_consecutive_failures must be >= 1");
+        misc::require(maxShiftStages >= 0 && maxShiftStages <= kMpcHorizon - 1, "mpc.underact.max_shift_stages must be in [0, kMpcHorizon - 1]");
+        misc::require(maxConsecutiveFailures >= 1, "mpc.underact.max_consecutive_failures must be >= 1");
     }
 };
 
@@ -181,8 +164,7 @@ struct MpcConfig {
         misc::requireFinite(actuatorTimeConstant, "mpc.actuator_time_constant");
         misc::requireFinite(recoveryTimeout, "mpc.recovery_timeout");
         misc::require(recoveryAngularVelocity > 0.0, "mpc.recovery_angular_velocity must be > 0");
-        misc::require(outputFilterGain >= 0.0 && outputFilterGain <= 1.0,
-            "mpc.output_filter_gain must be in [0, 1]");
+        misc::require(outputFilterGain >= 0.0 && outputFilterGain <= 1.0, "mpc.output_filter_gain must be in [0, 1]");
         misc::require(actuationLatency >= 0.0, "mpc.actuation_latency must be >= 0");
         misc::require(actuatorTimeConstant > 0.0, "mpc.actuator_time_constant must be > 0");
         misc::require(recoveryTimeout >= 0.0, "mpc.recovery_timeout must be >= 0");
@@ -193,9 +175,7 @@ struct MpcConfig {
     }
     std::string summary() const {
         std::ostringstream out;
-        out << "mpc: force=" << constraints.maxForce
-            << " torque=" << constraints.maxTorque
-            << " recovery_ang_vel=" << recoveryAngularVelocity
+        out << "mpc: recovery_ang_vel=" << recoveryAngularVelocity
             << " filter=" << outputFilterGain << " latency=" << actuationLatency
             << " actuator_tau=" << actuatorTimeConstant
             << " warmup=" << (warmup.enabled ? "true" : "false")

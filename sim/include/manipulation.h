@@ -11,14 +11,12 @@
 #include <manipulation/tasks/profile.h>
 #include <manipulation/tasks/factory.h>
 #include <manipulation/tasks/script.h>
-#include <manipulation/wrench/actuator.h>
 #include <manipulation/core/dynamics.h>
 #include <manipulation/wrench/estimator.h>
 #ifdef ARC_HAVE_WRENCH_MHE
 #include <manipulation/wrench/mhe.h>
 #endif
 
-#include <arcmsgs/msg/actuator_wrench.hpp>
 #include <arcmsgs/msg/grasp_command.hpp>
 #include <arcmsgs/msg/grasp_state.hpp>
 #include <arcmsgs/msg/lio_status.hpp>
@@ -78,8 +76,10 @@ private:
         }
 
         const WrenchConfig& wrench = config_.wrench;
+        const WholeBodyParameters home = controller_->robotModel().wholeBodyParameters(
+            config_.robot.arm.homeJoint, 0.0);
         wrenchEstimator_ = std::make_unique<WrenchEstimator>(
-            wrench, controller_->robotModel().totalMass(), config_.robot.gravity);
+            wrench, WrenchModel{home.mass, config_.robot.gravity, home.inertia});
 #ifdef ARC_HAVE_WRENCH_MHE
         if (wrench.enabled && wrench.backend == "mhe") {
             mheEstimator_ = std::make_unique<MheWrenchEstimator>(
@@ -129,11 +129,6 @@ private:
         estopSub_ = node_->create_subscription<std_msgs::msg::Bool>(
             "safety/estop", 10,
             [this](const std_msgs::msg::Bool::SharedPtr msg) { emergencyStop_ = msg->data; });
-        if (config_.wrench.actuatorEnabled) {
-            actuatorWrenchSub_ = node_->create_subscription<arcmsgs::msg::ActuatorWrench>(
-                config_.wrench.actuatorTopic, 10,
-                [this](const arcmsgs::msg::ActuatorWrench::SharedPtr msg) { onActuatorWrench_(msg); });
-        }
         if (!config_.run.lioStatusTopic.empty()) {
             lioStatusSub_ = node_->create_subscription<arcmsgs::msg::LioStatus>(
                 config_.run.lioStatusTopic, 10,
@@ -157,17 +152,6 @@ private:
             return node_->now().seconds();
         }
         return rclcpp::Time(stamp).seconds();
-    }
-    void onActuatorWrench_(const arcmsgs::msg::ActuatorWrench::SharedPtr msg) {
-        const double stamp = stampOrNow_(msg->header.stamp);
-        ActuatorWrenchSample sample;
-        sample.forceWorld = Vec3d(
-            msg->force_world.x, msg->force_world.y, msg->force_world.z);
-        sample.torqueBody = Vec3d(
-            msg->torque_body.x, msg->torque_body.y, msg->torque_body.z);
-        sample.stamp = stamp;
-        sample.valid = sample.forceWorld.allFinite() && sample.torqueBody.allFinite();
-        actuatorWrenchSource_.update(sample);
     }
     void onImu_(const sensor_msgs::msg::Imu::SharedPtr msg) {
         const auto& linear = msg->linear_acceleration;
@@ -425,7 +409,6 @@ private:
     }
     void resetRuntimeState_() {
         wrenchEstimator_->reset();
-        actuatorWrenchSource_.reset();
         hasImu_ = false;
         lastImuStamp_ = -1.0;
 #ifdef ARC_HAVE_WRENCH_MHE
@@ -446,8 +429,9 @@ private:
         controller_->reset();
         safetyMonitor_->reset();
         payloadActive_ = false;
-        wrenchEstimator_->setParams(
-            config_.wrench, controller_->robotModel().totalMass(), config_.robot.gravity);
+        const WholeBodyParameters home = controller_->robotModel().wholeBodyParameters(
+            config_.robot.arm.homeJoint, 0.0);
+        wrenchEstimator_->setModel(WrenchModel{home.mass, config_.robot.gravity, home.inertia});
         resetTargetState_();
         lioDegradedSince_ = -1.0;
         lastWarmUpTime_ = -1.0;
@@ -455,19 +439,12 @@ private:
     void updateWrenchEstimate_(double now, double measuredDt) {
         const TaskState taskState = taskScript_->state();
         const bool allowCalibration = taskState == TaskState::IDLE || taskState == TaskState::SEARCH;
-        WrenchCommand estimatorCommand = hasLastWrenchCommand_ ? lastWrenchCommand_ : WrenchCommand();
-        ActuatorWrenchSample actuator;
-        if (config_.wrench.actuatorEnabled
-            && actuatorWrenchSource_.freshSample(now, config_.wrench.actuatorTimeout, actuator)) {
-            estimatorCommand.force = actuator.forceWorld;
-            estimatorCommand.torque = actuator.torqueBody;
-        }
+        const WrenchCommand estimatorCommand = hasLastWrenchCommand_ ? lastWrenchCommand_ : WrenchCommand();
         const double payloadMass = payloadActive_ ? config_.robot.arm.payloadMass : 0.0;
         const WholeBodyKinematics kinematics = controller_->robotModel().wholeBodyKinematics(
             state_.jointPosition, payloadMass);
         const WholeBodyParameters& model = kinematics.parameters;
-        wrenchEstimator_->setParams(config_.wrench, model.mass, config_.robot.gravity);
-        wrenchEstimator_->setInertia(model.inertia);
+        wrenchEstimator_->setModel(WrenchModel{model.mass, config_.robot.gravity, model.inertia});
 #ifdef ARC_HAVE_WRENCH_MHE
         if (mheEstimator_) {
             mheEstimator_->setModelParameters(model.com, model.inertia, payloadMass);
@@ -488,7 +465,7 @@ private:
         }
         const WrenchEstimate estimate = wrenchEstimator_->update(
             estimatorState, estimatorCommand, measuredDt, allowCalibration, armTorque,
-            imuSample.valid ? &imuSample : nullptr);
+            imuSample);
         const int wrenchState = wrenchEstimator_->running() ? 2 : (wrenchEstimator_->calibrating() ? 1 : 0);
         if (wrenchState != lastWrenchState_) {
             const char* stateName = wrenchState == 2 ? "running" : (wrenchState == 1 ? "calibrating" : "stopped");
@@ -568,6 +545,9 @@ private:
             }
             lastControlStamp_ = stateStamp;
         }
+        if (!std::isfinite(measuredDt_) || !(measuredDt_ > 0.0)) {
+            measuredDt_ = 1.0 / config_.run.controlRate;
+        }
         const double measuredDt = measuredDt_;
 
         const double targetAge = targetAge_(now);
@@ -605,10 +585,9 @@ private:
         SkillOutput output;
         WrenchCommand command;
         output = runTaskControl_(controller_.get(), command, safety, skillInput, targetValid, now);
-        publishUamCommand_(command);
-        WrenchCommand appliedWrench = command;
-        lastWrenchCommand_ = appliedWrench;
+        lastWrenchCommand_ = command;
         hasLastWrenchCommand_ = true;
+        publishUamCommand_(command);
 
         const bool warmUpState = output.state == TaskState::IDLE || output.state == TaskState::SEARCH;
         if (config_.mpc.warmup.enabled && warmUpState && !output.active && safety.action == SafetyAction::OK
@@ -787,7 +766,6 @@ private:
     std::unique_ptr<TaskScript> taskScript_;
     std::unique_ptr<ObjectVerifier> verifier_;
     std::unique_ptr<SafetyMonitor> safetyMonitor_;
-    rclcpp::Subscription<arcmsgs::msg::ActuatorWrench>::SharedPtr actuatorWrenchSub_;
     rclcpp::Publisher<arcmsgs::msg::WrenchEstimate>::SharedPtr wrenchEstPub_;
     UamState state_;
     TaskTarget lastTarget_;
@@ -803,7 +781,6 @@ private:
     bool hasLastAppliedWrench_{false};
     uint8_t lastAppliedWrenchBackend_{0};
     double lastAppliedWrenchSolveMs_{0.0};
-    BufferedActuatorWrenchSource actuatorWrenchSource_;
     int lastWrenchState_{0};
 #ifdef ARC_HAVE_WRENCH_MHE
     std::unique_ptr<MheWrenchEstimator> mheEstimator_;

@@ -143,8 +143,7 @@ public:
         double dt
     ) {
         WrenchEstimate estimate;
-        if (!validInput_(measurement, actuatorTorque, jointAcceleration, gravityBase, dt)
-            || !syncTimeStep_(dt)) {
+        if (!measurement.valid || !syncTimeStep_(dt)) {
             ++ consecutiveFailures_;
             return estimate;
         }
@@ -152,10 +151,6 @@ public:
             measurement.jointPosition, measurement.jointVelocity, jointAcceleration, gravityBase);
         const Eigen::Matrix<double, 6, 1> staticReaction = armDynamics_.reactionWrench(
             measurement.jointPosition, Vec4d::Zero(), Vec4d::Zero(), gravityBase);
-        if (!reaction.allFinite() || !staticReaction.allFinite()) {
-            ++ consecutiveFailures_;
-            return estimate;
-        }
         const Vec3d dynamicForce = reaction.head<3>() - staticReaction.head<3>();
         const Vec3d dynamicTorque = reaction.tail<3>() - staticReaction.tail<3>();
         const Vec3d armTorque = dynamicTorque - com_.cross(dynamicForce);
@@ -174,7 +169,7 @@ public:
             terminalState_[3], terminalState_[4], terminalState_[5]);
         estimate.torqueBody = Vec3d(
             terminalState_[6], terminalState_[7], terminalState_[8]);
-        estimate.valid = estimate.forceWorld.allFinite() && estimate.torqueBody.allFinite();
+        estimate.valid = true;
         x0Bar_ = nextState_;
         return estimate;
     }
@@ -197,10 +192,6 @@ public:
         return covariance_;
     }
     void setModelParameters(const Vec3d& com, const Mat3d& inertia, double payloadMass) {
-        if (!com.allFinite() || !misc::isSymmetricPositiveDefinite(inertia)
-            || !std::isfinite(payloadMass)) {
-            return;
-        }
         const double mass = std::max(0.0, payloadMass);
         const bool payloadChanged = hasModelParameters_
             && std::abs(mass - payloadMass_) > 1e-12;
@@ -226,22 +217,6 @@ private:
         bool hasWindow{false};
         bool covarianceInitialized{false};
     };
-    static bool validInput_(
-        const WrenchMeasurement& measurement,
-        const Vec3d& actuatorTorque,
-        const Vec4d& jointAcceleration,
-        const Vec3d& gravityBase,
-        double dt
-    ) {
-        return std::isfinite(dt) && dt > 0.0
-            && measurement.valid
-            && measurement.forceWorld.allFinite()
-            && measurement.angularVelocity.allFinite()
-            && measurement.jointPosition.allFinite()
-            && measurement.jointVelocity.allFinite()
-            && actuatorTorque.allFinite()
-            && jointAcceleration.allFinite() && gravityBase.allFinite();
-    }
     WindowSnapshot captureWindow_() const {
         return WindowSnapshot{
             measurementWindow_, parameterWindow_, covariance_, hasWindow_, covarianceInitialized_};

@@ -624,7 +624,6 @@ def main():
         step = 0
         latencyTrace = os.environ.get("LATENCY_TRACE") == "1"
         stateSeq = 0
-        lastActuatorWrench = None
         lastDisturbanceTruth = None
 
         def sendStateSnapshot():
@@ -642,7 +641,6 @@ def main():
                 gripper=float(robot.data.joint_pos[0, gripperJoints].mean().item()),
                 objectPose=None,
                 seq=stateSeq,
-                actuatorWrench=lastActuatorWrench,
                 disturbanceTruth=lastDisturbanceTruth,
             )
             if latencyTrace and stateSeq % 10 == 0:
@@ -756,8 +754,6 @@ def main():
                             flush=True)
                 composer = robot.permanent_wrench_composer
                 composer.reset()
-                appliedForceWorld = np.asarray(forceCommand, dtype=np.float64).copy()
-                appliedTorqueBody = np.asarray(torqueCommand, dtype=np.float64).copy()
                 actuatorAlpha = 1.0 - math.exp(-dt / max(args.rotor_tau, 1e-6))
                 if px4Mode:
                     rootPos = robot.data.root_pos_w[0].cpu().numpy()
@@ -811,8 +807,6 @@ def main():
                             rotorPositionsCogFlu[rotorIndex], forceBody)
                         netTorqueBody += (-float(vehicle.rotorKm[rotorIndex])
                                           * thrust * axisFlu)
-                    appliedForceWorld = netForceWorld
-                    appliedTorqueBody = netTorqueBody
                     if step % 250 == 0:
                         print(
                             "PX4_WRENCH cmd_flu=%s cmd_frd=%s actual_flu=%s motors=%s"
@@ -873,10 +867,6 @@ def main():
                     composer.add_forces_and_torques_index(
                         None, torque, body_ids=[baseBody], env_ids=[0], is_global=False)
 
-                lastActuatorWrench = {
-                    "force_world": appliedForceWorld.tolist(),
-                    "torque_body": appliedTorqueBody.tolist(),
-                }
                 lastDisturbanceTruth = None
                 disturbanceForce = np.asarray(
                     args.disturbance_force, dtype=np.float64)
@@ -1086,7 +1076,6 @@ def main():
                     gripper=float(robot.data.joint_pos[0, gripperJoints].mean().item()),
                     objectPose=objectPose if not holdForPx4 else None,
                     seq=stateSeq,
-                    actuatorWrench=lastActuatorWrench,
                     disturbanceTruth=lastDisturbanceTruth,
                 )
                 if latencyTrace and stateSeq % 10 == 0:

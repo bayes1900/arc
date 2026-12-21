@@ -18,16 +18,13 @@ protected:
         : maxTargetAge_(maxTargetAge)
     {}
     bool trackingFresh_(double now) const {
-        if (!std::isfinite(now) || !filtered_.valid || !filtered_.isFinite()
-            || now < filtered_.stamp) {
+        if (!std::isfinite(now) || !filtered_.valid || now < filtered_.stamp) {
             return false;
         }
         return !(maxTargetAge_ > 0.0 && std::max(filtered_.age, ageAt_(now)) > maxTargetAge_);
     }
     double ageAt_(double now) const {
-        return std::isfinite(now)
-            ? std::max(0.0, now - filtered_.stamp) + ageOffset_
-            : ageOffset_;
+        return std::max(0.0, now - filtered_.stamp) + ageOffset_;
     }
 
 protected:
@@ -44,7 +41,7 @@ public:
     {}
     bool update(const TaskTarget& measurement, double now) {
         if (!std::isfinite(now) || !measurement.isFinite()
-            || measurement.age < 0.0 || measurement.stamp > now + 1e-6) {
+            || measurement.stamp > now + 1e-6) {
             return markLost_();
         }
         const double receiptAge = now - measurement.stamp;
@@ -119,9 +116,6 @@ public:
 
 private:
     static Vec3d clampVelocity_(const Vec3d& velocity, double limit) {
-        if (!velocity.allFinite()) {
-            return Vec3d::Zero();
-        }
         if (velocity.norm() > limit) {
             return limit * velocity.normalized();
         }
@@ -186,7 +180,7 @@ public:
         : TrackerCore(maxTargetAge)
     {}
     bool update(const TaskTarget& target) {
-        if (!target.valid || !target.isFinite() || target.age < 0.0) {
+        if (!target.valid || !target.isFinite()) {
             reset();
             return false;
         }

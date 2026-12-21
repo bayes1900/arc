@@ -16,6 +16,13 @@ struct UamState {
     Vec3d angularVelocity{Vec3d::Zero()};
     Vec4d jointPosition{Vec4d::Zero()};
     Vec4d jointVelocity{Vec4d::Zero()};
+
+    bool isFinite() const {
+        return position.allFinite() && velocity.allFinite()
+            && angularVelocity.allFinite() && jointPosition.allFinite()
+            && jointVelocity.allFinite() && std::isfinite(gripper)
+            && orientation.coeffs().allFinite();
+    }
 };
 
 struct TaskTarget {

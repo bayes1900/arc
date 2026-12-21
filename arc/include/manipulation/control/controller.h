@@ -49,7 +49,7 @@ public:
         , referenceAdapter_(model_.eeToTool())
         , tracker_(config.controller.tracker, config.controller.goal.maxTargetAge)
         , baseTracker_(config.controller.goal.maxTargetAge)
-        , hover_(config.controller.hover, config.robot.gravity, config.mpc.constraints.maxTorque)
+        , hover_(config.controller.hover, config.robot.gravity)
         , iterm_(config.mpc.iterm)
         , mpc_(config_, model_)
     {}
@@ -99,8 +99,7 @@ public:
         }
         const Pose ee = model_.forwardKinematics(state, false);
         MpcReference reference = makeReference_(ee, state.jointPosition, state.position, state.velocity, misc::rpyFromQuaternion(state.orientation)[2]);
-        const WholeBodyKinematics body = model_.wholeBodyKinematics(
-            state.jointPosition, payloadMass_);
+        const WholeBodyKinematics body = model_.wholeBodyKinematics(state.jointPosition, payloadMass_);
         prepareMpc_(state, dt, body);
         MpcReferenceSequence sequence;
         sequence.fill(reference);
@@ -113,7 +112,7 @@ public:
         return warmed;
     }
     void setPayload(double mass) override {
-        const double clamped = std::isfinite(mass) ? std::max(0.0, mass) : 0.0;
+        const double clamped = std::max(0.0, mass);
         if (std::abs(clamped - payloadMass_) > 1e-12) {
             iterm_.reset();
         }
@@ -124,17 +123,10 @@ public:
         disturbance_ = estimate;
     }
     Vec3d armReactionTorque(const UamState& state) const override {
-        const WholeBodyParameters model = model_.wholeBodyParameters(
-            state.jointPosition, payloadMass_);
+        const WholeBodyParameters model = model_.wholeBodyParameters(state.jointPosition, payloadMass_);
         return armReactionTorque_(state, model.com);
     }
-    bool update(
-        const UamState& inputState,
-        double now,
-        double dt,
-        const TaskCommand& task,
-        WrenchCommand& command
-    ) override {
+    bool update(const UamState& inputState, double now, double dt, const TaskCommand& task, WrenchCommand& command) override {
         cycleSolverStatus_ = 0;
         cycleSolveTimeMs_ = 0.0;
         if (!stateValid_(inputState)) {
@@ -168,7 +160,6 @@ public:
             }
             return true;
         }
-
         TaskTarget measuredTarget;
         const bool measuredTracked = measureTarget_(state, now, measuredTarget);
         TaskTarget target;
@@ -236,7 +227,13 @@ public:
     }
     WrenchCommand hoverCommand(const UamState& state, double dt, const Vec3d* position=nullptr) override {
         hasJointRamp_ = false;
-        return hover_.command(state, modelMass_(), dt, position);
+        WrenchCommand command = hover_.command(state, modelMass_(), dt, position);
+        const Vec3d com = model_.wholeBodyParameters(state.jointPosition, payloadMass_).com;
+        WrenchCommand projected;
+        if (model_.projectWrench(command, com, state.orientation, projected)) {
+            command = projected;
+        }
+        return command;
     }
     double solveTimeMs() const override {
         return cycleSolveTimeMs_;
@@ -257,6 +254,7 @@ public:
 private:
     static constexpr double MAX_STATE_SPEED = 20.0;
     static constexpr double MAX_JOINT_ANGLE = 2.0 * __pi__;
+
     bool fallbackHover_(const UamState& state, double dt, double gripper, const Vec3d* position, WrenchCommand& command) {
         command = hoverCommand(state, dt, position);
         command.gripper = gripper;
@@ -278,15 +276,13 @@ private:
             }
             const Mat3d rotation = state.orientation.toRotationMatrix();
             const Vec3d angularVelocityWorld = rotation * state.angularVelocity;
-            target = TaskTarget::fromBaseFrame(target, state.position, rotation,
-                state.velocity, angularVelocityWorld, now);
+            target = TaskTarget::fromBaseFrame(target, state.position, rotation, state.velocity, angularVelocityWorld, now);
             return true;
         }
         return tracker_.predicted(now, target);
     }
     bool solveSequence_(const UamState& state, double dt, MpcReferenceSequence& sequence, double gripper, WrenchCommand& command) {
-        const WholeBodyKinematics body = model_.wholeBodyKinematics(
-            state.jointPosition, payloadMass_);
+        const WholeBodyKinematics body = model_.wholeBodyKinematics(state.jointPosition, payloadMass_);
         const WrenchIntegralTerm itermBackup = iterm_;
         if (config_.mpc.iterm.enabled) {
             Vec3d targetPosition;
@@ -295,8 +291,7 @@ private:
             bool validElapsed = !hasLastMpcSolve_;
             if (hasLastMpcSolve_ && state.stamp > lastMpcSolveStamp_) {
                 const double measured = state.stamp - lastMpcSolveStamp_;
-                if (std::isfinite(measured) && measured > 0.0
-                    && measured <= mpc_.nodeTimes()[kMpcHorizon]) {
+                if (measured <= mpc_.nodeTimes()[kMpcHorizon]) {
                     elapsed = measured;
                     validElapsed = true;
                 }
@@ -341,10 +336,8 @@ private:
         mpc_.setArmReactionTorque(armReactionTorque_(state, body.parameters.com));
     }
     bool stateValid_(const UamState& state) const {
-        return state.position.allFinite() && state.velocity.allFinite()
-            && state.angularVelocity.allFinite() && state.jointPosition.allFinite()
-            && state.jointVelocity.allFinite() && std::isfinite(state.gripper)
-            && state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 0.5
+        return state.isFinite()
+            && state.orientation.squaredNorm() > 0.5
             && state.velocity.norm() < MAX_STATE_SPEED
             && state.angularVelocity.norm() < MAX_STATE_SPEED
             && state.jointPosition.cwiseAbs().maxCoeff() < MAX_JOINT_ANGLE;
@@ -375,14 +368,11 @@ private:
         return state.velocity + worldAngular.cross(lever) + jacobian.block<3, 4>(0, 0) * state.jointVelocity;
     }
     void shapeCommand_(const UamState& state, double dt, WrenchCommand& command) {
-        const double torqueLimit = std::max(0.0, config_.mpc.constraints.maxTorque);
-        command.torque = command.torque.cwiseMax(Vec3d::Constant(-torqueLimit)).cwiseMin(Vec3d::Constant(torqueLimit));
         if (!hasJointRamp_) {
             jointRamp_ = state.jointPosition;
             hasJointRamp_ = true;
         }
-        const double stepDt = std::isfinite(dt) && dt > 0.0 ? dt : 0.0;
-        const double maxStep = model_.jointVelocityLimits().minCoeff() * stepDt;
+        const double maxStep = model_.jointVelocityLimits().minCoeff() * dt;
         const Vec4d jointError = command.joint - jointRamp_;
         jointRamp_ += jointError.cwiseMax(Vec4d::Constant(-maxStep)).cwiseMin(Vec4d::Constant(maxStep));
         command.joint = jointRamp_;

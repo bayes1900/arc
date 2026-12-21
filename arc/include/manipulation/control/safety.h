@@ -52,11 +52,6 @@ public:
         if (!input.hasState) {
             return {SafetyAction::HOLD, "state unavailable"};
         }
-        if (!std::isfinite(input.now) || !std::isfinite(input.odomStamp)
-            || !std::isfinite(input.jointStamp) || !std::isfinite(input.targetAge)
-            || !std::isfinite(input.solveTimeMs) || !std::isfinite(input.lioDegradedFor)) {
-            return {SafetyAction::HOLD, "invalid safety input"};
-        }
         const double odomAge = input.now - input.odomStamp;
         const double jointAge = input.now - input.jointStamp;
         if (odomAge < 0.0 || odomAge > config_.odomTimeout) {
@@ -123,10 +118,7 @@ public:
 
 private:
     static bool stateFinite_(const UamState& state) {
-        return state.position.allFinite() && state.velocity.allFinite()
-            && state.angularVelocity.allFinite() && state.jointPosition.allFinite()
-            && state.jointVelocity.allFinite()
-            && state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-6;
+        return state.isFinite() && state.orientation.squaredNorm() > 1e-6;
     }
 
 private:

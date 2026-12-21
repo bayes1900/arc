@@ -548,11 +548,6 @@ if(BUILD_TESTING)
     target_link_libraries(test_robotmodel arc_grasp)
   endif()
 
-  ament_add_gtest(test_actuatorwrenchsource test/test_actuatorwrenchsource.cc)
-  if(TARGET test_actuatorwrenchsource)
-    target_link_libraries(test_actuatorwrenchsource arc_grasp)
-  endif()
-
   ament_add_gtest(test_graspverifier test/test_graspverifier.cc)
   if(TARGET test_graspverifier)
     target_link_libraries(test_graspverifier arc_grasp)

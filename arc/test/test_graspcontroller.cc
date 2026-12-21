@@ -576,4 +576,26 @@ TEST(TaskControllerTest, BaseTargetMatchesWorldTarget) {
     EXPECT_TRUE(controller.converged(state, 0.0, task)) << "world target";
 }
 
+TEST(TaskControllerTest, HoverCommandRespectsRotorLimits) {
+    arc::ManipulationConfig config;
+    config.robot.descriptionFile = arc_test::urdfPath();
+    arc::UnderActController controller(config);
+    arc::UamState state = makeState();
+    state.angularVelocity = arc::Vec3d(0.0, 0.0, 200.0);
+
+    const arc::WrenchCommand command = controller.hoverCommand(state, 0.02);
+    const arc::RobotModel& model = controller.robotModel();
+    const arc::Vec3d com = model.wholeBodyParameters(
+        state.jointPosition, 0.0).com;
+    arc::Vec6d wrench = arc::Vec6d::Zero();
+    wrench.head<3>() = state.orientation.conjugate() * command.force;
+    wrench.tail<3>() = command.torque;
+    arc::Vec4d thrusts = arc::Vec4d::Zero();
+    ASSERT_TRUE(model.rotorThrusts(wrench, com, thrusts));
+    for (int i = 0; i < 4; ++ i) {
+        EXPECT_GE(thrusts[i], -1e-4);
+        EXPECT_LE(thrusts[i], model.rotors()[static_cast<size_t>(i)].maxThrust + 1e-4);
+    }
+}
+
 } // namespace

@@ -29,8 +29,8 @@ constexpr int UNDERACT_NX = 31;
 constexpr int UNDERACT_NU = 8;
 constexpr int UNDERACT_NP = 81;
 constexpr int FULLYACT_NX = 33;
-constexpr int FULLYACT_NU = 10;
-constexpr int FULLYACT_NP = 83;
+constexpr int FULLYACT_NU = 8;
+constexpr int FULLYACT_NP = 81;
 
 constexpr int STATE_POS = 0;
 constexpr int STATE_VEL = 3;

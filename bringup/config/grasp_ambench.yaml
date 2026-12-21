@@ -9,8 +9,6 @@ robot:
 
 mpc:
   actuation_latency: 0.025
-  constraints:
-    max_torque: 2.5
 
 tasks:
   tool:

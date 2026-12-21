@@ -37,7 +37,7 @@ COMMON_PARAM_SPECS = [
 ]
 U_PREV_START = sum(size for _, size in COMMON_PARAM_SPECS)
 UNDERACT_NU = 8
-FULLYACT_NU = 10
+FULLYACT_NU = 8
 UNDERACT_NX = 31
 FULLYACT_NX = 33
 UNDERACT_NP = U_PREV_START + UNDERACT_NU
@@ -163,15 +163,16 @@ class UamMpcModel:
             omegaDot = ca.solve(inertia, torqueBody - ca.cross(omega, inertia @ omega))
             qdd = qddPd
         else:
-            forceCommand = u[0:3]
-            torqueCommand = u[3:6]
-            jointCommand = u[6:10]
+            rotorCommand = u[0:4]
+            jointCommand = u[4:8]
             actualForce = actuatorState[0:3]
             actualTorque = actuatorState[3:6]
             qddPd = self.jointAcceleration(params, joint, jointVelocity, jointCommand)
+            rotorForce, rotorTorque = self.robot.rotorWrench(rotorCommand, com)
+            targetForceWorld = rotation @ rotorForce
             actuatorRate = ca.vertcat(
-                (forceCommand - actualForce) / tAct,
-                (torqueCommand - actualTorque) / tAct,
+                (targetForceWorld - actualForce) / tAct,
+                (rotorTorque - actualTorque) / tAct,
             )
             forceWorld = actualForce + fdsW + params["fdpW"]
             velDot = forceWorld / mass + gravityWorld
@@ -272,8 +273,8 @@ class UamMpcModel:
             rU = np.array([0.02, 0.02, 0.02, 0.02, 0.0, 0.0, 0.0, 0.0])
             rDelta = np.array([0.2, 0.2, 0.2, 0.2, 0.5, 0.5, 0.5, 0.5])
         else:
-            rU = np.array([0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.0, 0.0, 0.0, 0.0])
-            rDelta = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 5.0, 5.0, 5.0, 5.0])
+            rU = np.array([0.02, 0.02, 0.02, 0.02, 0.0, 0.0, 0.0, 0.0])
+            rDelta = np.array([0.5, 0.5, 0.5, 0.5, 5.0, 5.0, 5.0, 5.0])
         if stage:
             return np.concatenate([
                 qEePos, qEeRot, qEeVel, qBasePos, qBaseVel, qBaseOri, qBaseOmega,
@@ -315,6 +316,7 @@ class UamMpcModel:
             uMin = np.concatenate([np.zeros(4), lower])
             uMax = np.concatenate([np.array(rotorMax, dtype=float), upper])
         else:
+            rotorMax = [rotor["maxThrust"] for rotor in self.description.rotors]
             xMin = np.concatenate([
                 np.full(3, -100.0), np.full(3, -placeholder),
                 np.full(4, -1.5), np.full(3, -placeholder),
@@ -329,8 +331,8 @@ class UamMpcModel:
                 np.full(3, 100.0), np.full(3, 20.0),
                 np.full(3, placeholder), np.full(3, placeholder),
             ])
-            uMin = np.concatenate([np.full(3, -placeholder), np.full(3, -placeholder), lower])
-            uMax = np.concatenate([np.full(3, placeholder), np.full(3, placeholder), upper])
+            uMin = np.concatenate([np.zeros(4), lower])
+            uMax = np.concatenate([np.array(rotorMax, dtype=float), upper])
         return xMin, xMax, uMin, uMax
 
     def buildOcp(self):
@@ -391,16 +393,6 @@ class UamMpcModel:
         ocp.constraints.ubu = uMax
         ocp.constraints.idxbu = np.arange(self.nu)
         ocp.constraints.x0 = np.zeros(self.nx)
-        if self.kind == "underactuated":
-            rotorCommand = u[0:4]
-            _, rotorTorque = self.robot.rotorWrench(rotorCommand, params["com"])
-            ocp.model.con_h_expr = rotorTorque
-            ocp.model.con_h_expr_0 = rotorTorque
-            placeholder = 1e6
-            ocp.constraints.lh = np.full(3, -placeholder)
-            ocp.constraints.uh = np.full(3, placeholder)
-            ocp.constraints.lh_0 = np.full(3, -placeholder)
-            ocp.constraints.uh_0 = np.full(3, placeholder)
         ocp.solver_options.qp_solver = "PARTIAL_CONDENSING_HPIPM"
         ocp.solver_options.hessian_approx = "GAUSS_NEWTON"
         ocp.solver_options.integrator_type = "ERK"

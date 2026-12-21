@@ -20,8 +20,12 @@ arc::WrenchConfig makeConfig() {
     return config;
 }
 
+arc::WrenchModel makeModel() {
+    return arc::WrenchModel{1.0, arc::Vec3d(0.0, 0.0, -9.81), arc::Mat3d::Identity()};
+}
+
 arc::WrenchEstimator makeEstimator(const arc::WrenchConfig& config=makeConfig()) {
-    return arc::WrenchEstimator(config, 1.0, arc::Vec3d(0.0, 0.0, -9.81));
+    return arc::WrenchEstimator(config, makeModel());
 }
 
 arc::UamState makeState(double stamp) {
@@ -82,9 +86,9 @@ TEST(WrenchEstimatorTest, ImuSpecificForceProvidesRawForce) {
     imu.valid = true;
     imu.specificForceBody = arc::Vec3d(2.0, 0.0, 0.0);
     imu.angularVelocityBody = arc::Vec3d::Zero();
-    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), &imu);
+    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), imu);
     state.stamp = 0.1;
-    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), &imu);
+    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), imu);
     EXPECT_TRUE(estimator.rawValid());
     EXPECT_NEAR(estimator.rawForce().x(), 2.0, 1e-9);
     EXPECT_NEAR(estimator.rawForce().y(), 0.0, 1e-9);
@@ -98,10 +102,10 @@ TEST(WrenchEstimatorTest, ImuAngularVelocityChangeProvidesRawTorque) {
     arc::WrenchImuSample imu;
     imu.valid = true;
     imu.angularVelocityBody = arc::Vec3d::Zero();
-    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), &imu);
+    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), imu);
     imu.angularVelocityBody = arc::Vec3d(0.1, 0.0, 0.0);
     state.stamp = 0.1;
-    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), &imu);
+    estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), imu);
     EXPECT_TRUE(estimator.rawValid());
     EXPECT_NEAR(estimator.rawTorque().x(), 1.0, 1e-9);
 }
@@ -116,7 +120,9 @@ TEST(WrenchEstimatorTest, InertiaUpdateDoesNotResetCalibration) {
     }
     ASSERT_TRUE(estimator.running());
     const arc::Mat3d inertia = arc::Mat3d::Identity() * 2.0;
-    estimator.setInertia(inertia);
+    arc::WrenchModel model = makeModel();
+    model.inertia = inertia;
+    estimator.setModel(model);
     EXPECT_TRUE(estimator.running());
     EXPECT_FALSE(estimator.calibrating());
     for (int i = 0; i < 3; ++ i) {
@@ -149,7 +155,7 @@ TEST(WrenchEstimatorTest, StopsCalibrationWhenNotAllowed) {
 TEST(WrenchEstimatorTest, DisabledProducesInvalidEstimate) {
     arc::WrenchConfig config = makeConfig();
     config.enabled = false;
-    arc::WrenchEstimator estimator(config, 1.0, arc::Vec3d(0.0, 0.0, -9.81));
+    arc::WrenchEstimator estimator(config, makeModel());
     arc::UamState state = makeState(0.0);
     const arc::WrenchEstimate estimate = estimator.update(
         state, hoverCommand(), 0.1, true);

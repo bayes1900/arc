@@ -30,14 +30,6 @@ public:
         secured_ = false;
     }
     bool update(const ObjectVerifierInput& input) {
-        if (!std::isfinite(input.now) || !std::isfinite(input.gripperPosition)
-            || !std::isfinite(input.gripperEffort)
-            || !input.targetPose.translation().allFinite()
-            || !input.targetPose.linear().allFinite()
-        ) {
-            reset();
-            return false;
-        }
         if (input.gripperPosition > closedPosition_) {
             reset();
             return false;
@@ -57,7 +49,7 @@ public:
             return false;
         }
         const double dtRaw = input.now - lastTime_;
-        if (!std::isfinite(dtRaw) || dtRaw < 0.0) {
+        if (dtRaw < 0.0) {
             reset();
             return false;
         }

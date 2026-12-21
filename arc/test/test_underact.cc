@@ -326,9 +326,8 @@ TEST(UnderactTest, PredictsBasePoseForIntegralTerm) {
     EXPECT_FALSE(mpc.samplePredictedComPose(0.0, predictedPosition, predictedOrientation));
 }
 
-TEST(UnderactTest, RuntimeTorqueConstraintFromConfig) {
+TEST(UnderactTest, RotorThrustConstraintFromUrdf) {
     arc::ManipulationConfig config = makeConfig();
-    config.mpc.constraints.maxTorque = 2.5;
     arc::UnderAct mpc(config);
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
@@ -340,22 +339,28 @@ TEST(UnderactTest, RuntimeTorqueConstraintFromConfig) {
     state.jointPosition = arc::Vec4d(0.0, -0.3, 0.5, 0.0);
 
     const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::WholeBodyParameters body = kinematics.wholeBodyParameters(state.jointPosition, 0.0);
+    mpc.setModelParameters(body.mass, body.com, body.inertia);
     const arc::MpcReference reference = hoverReference(
         state, kinematics.forwardKinematics(state, false));
 
     arc::WrenchEstimate estimate;
     estimate.valid = true;
-    estimate.torqueBody = arc::Vec3d(2.6, 0.0, 0.0);
+    estimate.torqueBody = arc::Vec3d(8.0, 0.0, 0.0);
     mpc.setDisturbanceEstimate(estimate);
 
     arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_LT(command.torque.x(), -2.4);
-    EXPECT_LE(command.torque.cwiseAbs().maxCoeff(), 2.5 + 1e-3);
-
-    mpc.reset();
-    ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_LE(command.torque.cwiseAbs().maxCoeff(), 2.5 + 1e-3);
+    const arc::Vec3d com = body.com;
+    arc::Vec6d wrench = arc::Vec6d::Zero();
+    wrench.head<3>() = state.orientation.conjugate() * command.force;
+    wrench.tail<3>() = command.torque;
+    arc::Vec4d thrusts = arc::Vec4d::Zero();
+    ASSERT_TRUE(kinematics.rotorThrusts(wrench, com, thrusts));
+    for (int i = 0; i < 4; ++ i) {
+        EXPECT_GE(thrusts[i], -1e-4);
+        EXPECT_LE(thrusts[i], kinematics.rotors()[static_cast<size_t>(i)].maxThrust + 1e-4);
+    }
 }
 
 } // namespace

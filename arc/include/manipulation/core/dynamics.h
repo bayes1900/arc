@@ -25,7 +25,7 @@ public:
 
 public:
     void setPayload(double mass) {
-        payloadMass_ = std::isfinite(mass) ? std::max(0.0, mass) : 0.0;
+        payloadMass_ = std::max(0.0, mass);
     }
     void clearPayload() {
         setPayload(0.0);

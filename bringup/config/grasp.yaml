@@ -25,8 +25,6 @@ controller:
 mpc:
   recovery_angular_velocity: 2.0
   actuator_time_constant: 0.02
-  constraints:
-    max_torque: 10.0
 
 tasks:
   gripper:

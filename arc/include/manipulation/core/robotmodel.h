@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <base/iarc.h>
 #include <manipulation/core/data.h>
 #include <kdl/frames.hpp>
@@ -73,6 +74,61 @@ public:
 public:
     const std::vector<RotorParams>& rotors() const {
         return rotors_;
+    }
+    Eigen::Matrix<double, 6, 4> rotorEffectiveness(const Vec3d& com) const {
+        Eigen::Matrix<double, 6, 4> effectiveness = Eigen::Matrix<double, 6, 4>::Zero();
+        if (rotors_.size() != 4U) {
+            return effectiveness;
+        }
+        for (int i = 0; i < 4; ++ i) {
+            const RotorParams& rotor = rotors_[static_cast<size_t>(i)];
+            effectiveness.block<3, 1>(0, i) = rotor.axis;
+            effectiveness.block<3, 1>(3, i) = (rotor.position - com).cross(rotor.axis) - rotor.km * rotor.axis;
+        }
+        return effectiveness;
+    }
+    Vec6d rotorWrench(const Vec4d& thrusts, const Vec3d& com) const {
+        return rotorEffectiveness(com) * thrusts;
+    }
+    bool rotorThrusts(const Vec6d& wrench, const Vec3d& com, Vec4d& thrusts) const {
+        const Eigen::Matrix<double, 6, 4> effectiveness = rotorEffectiveness(com);
+        const Eigen::Matrix4d normal = effectiveness.transpose() * effectiveness;
+        if (!normal.allFinite() || std::abs(normal.determinant()) <= 1e-12) {
+            return false;
+        }
+        const Eigen::LDLT<Eigen::Matrix4d> decomposition(normal);
+        if (decomposition.info() != Eigen::Success) {
+            return false;
+        }
+        const Vec4d solved = decomposition.solve(effectiveness.transpose() * wrench);
+        if (!solved.allFinite()) {
+            return false;
+        }
+        thrusts = solved;
+        return true;
+    }
+    bool projectWrench(const WrenchCommand& command, const Vec3d& com, const Eigen::Quaterniond& orientation, WrenchCommand& projected) const {
+        Eigen::Quaterniond normalized = orientation;
+        if (!normalized.coeffs().allFinite() || normalized.squaredNorm() < 1e-9) {
+            normalized = Eigen::Quaterniond::Identity();
+        } else {
+            normalized.normalize();
+        }
+        Vec6d target = Vec6d::Zero();
+        target.head<3>() = normalized.conjugate() * command.force;
+        target.tail<3>() = command.torque;
+        Vec4d thrusts = Vec4d::Zero();
+        if (!rotorThrusts(target, com, thrusts)) {
+            return false;
+        }
+        for (int i = 0; i < 4; ++ i) {
+            thrusts[i] = std::clamp(thrusts[i], 0.0, rotors_[static_cast<size_t>(i)].maxThrust);
+        }
+        const Vec6d wrench = rotorWrench(thrusts, com);
+        projected = command;
+        projected.force = normalized * wrench.head<3>();
+        projected.torque = wrench.tail<3>();
+        return true;
     }
     const std::array<std::string, 4>& jointNames() const {
         return jointNames_;
@@ -469,7 +525,7 @@ private:
     }
     WholeBodyKinematics computeWholeBody_(const Vec4d& joint, double payloadMass) const {
         const ArmFrames frames = computeArmFrames_(joint);
-        const double mass = std::isfinite(payloadMass) && payloadMass > 1e-9 ? payloadMass : 0.0;
+        const double mass = payloadMass > 1e-9 ? payloadMass : 0.0;
         double totalMass = 0.0;
         Vec3d firstMoment = Vec3d::Zero();
         for (const BodyInertia& body : bodies_) {

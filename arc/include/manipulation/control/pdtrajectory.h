@@ -56,7 +56,7 @@ public:
             const double time = input.nodeTimes[i];
             const Eigen::Quaterniond baseOrientation = misc::quaternionFromRpy(0.0, 0.0, baseYaw);
             Eigen::Quaterniond goalOrientation = initialGoalOrientation;
-            if (relativeToolAngularVelocity.allFinite() && relativeToolAngularVelocity.norm() > 1e-12) {
+            if (relativeToolAngularVelocity.norm() > 1e-12) {
                 const Vec3d rotation = relativeToolAngularVelocity * time;
                 const Eigen::Quaterniond delta(Eigen::AngleAxisd(rotation.norm(), rotation.normalized()));
                 goalOrientation = (delta * initialGoalOrientation).normalized();
@@ -92,9 +92,6 @@ private:
         double maxSpeed{0.0};
 
         void step(const Vec3d& goalPosition, const Vec3d& goalVelocity, double dt) {
-            if (!(dt > 0.0) || !std::isfinite(dt)) {
-                return;
-            }
             const double kp = omega * omega;
             const double kd = 2.0 * omega;
             Vec3d acceleration = kp * (goalPosition - position) + kd * (goalVelocity - velocity);

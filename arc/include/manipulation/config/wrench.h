@@ -91,9 +91,6 @@ struct WrenchMheConfig {
 struct WrenchConfig {
     bool enabled{false};
     std::string backend{"analytic"};
-    bool actuatorEnabled{false};
-    std::string actuatorTopic{"actuator/wrench"};
-    double actuatorTimeout{0.05};
     double imuTimeout{0.05};
     double velocityFilterTau{0.04};
     double forceFilterTau{0.08};
@@ -115,11 +112,6 @@ struct WrenchConfig {
         section.read("enabled", enabled);
         section.read("backend", backend);
         section.read("imu_timeout", imuTimeout);
-        const YamlReader actuator = section.section("actuator");
-        actuator.read("enabled", actuatorEnabled);
-        actuator.read("topic", actuatorTopic);
-        actuator.read("timeout", actuatorTimeout);
-        actuator.rejectUnknown();
         const YamlReader filters = section.section("filters");
         filters.read("velocity_tau", velocityFilterTau);
         filters.read("force_tau", forceFilterTau);
@@ -147,7 +139,7 @@ struct WrenchConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {actuatorTimeout, "wrench.actuator.timeout"}, {imuTimeout, "wrench.imu_timeout"},
+                {imuTimeout, "wrench.imu_timeout"},
                 {velocityFilterTau, "wrench.filters.velocity_tau"},
                 {forceFilterTau, "wrench.filters.force_tau"},
                 {torqueFilterTau, "wrench.filters.torque_tau"},
@@ -164,7 +156,6 @@ struct WrenchConfig {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(backend == "analytic" || backend == "mhe", "wrench.backend must be analytic or mhe");
-        misc::require(actuatorTimeout > 0.0, "wrench.actuator.timeout must be > 0");
         misc::require(imuTimeout > 0.0, "wrench.imu_timeout must be > 0");
         misc::require(velocityFilterTau >= 0.0, "wrench.filters.velocity_tau must be >= 0");
         misc::require(forceFilterTau >= 0.0, "wrench.filters.force_tau must be >= 0");
@@ -185,9 +176,7 @@ struct WrenchConfig {
     std::string summary() const {
         std::ostringstream out;
         out << "wrench: enabled=" << (enabled ? "true" : "false")
-            << " backend=" << backend
-            << " actuator=" << (actuatorEnabled ? "true" : "false")
-            << " actuator_topic=" << actuatorTopic;
+            << " backend=" << backend;
         return out.str();
     }
 };

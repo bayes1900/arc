@@ -67,10 +67,6 @@ TEST(ManipulationConfigTest, NestedYamlOverridesRuntimeStructs) {
         "    base_reference_omega: 4.0\n"
         "mpc:\n"
         "  constraints:\n"
-        "    max_torque: 2.5\n"
-        "    max_force: 120.0\n"
-        "    max_actual_force: 140.0\n"
-        "    max_actual_torque: 18.0\n"
         "    max_linear_velocity: 3.0\n"
         "    max_angular_velocity: 2.5\n"
         "    max_joint_velocity: 2.0\n"
@@ -99,8 +95,6 @@ TEST(ManipulationConfigTest, NestedYamlOverridesRuntimeStructs) {
         "wrench:\n"
         "  enabled: true\n"
         "  backend: mhe\n"
-        "  actuator:\n"
-        "    enabled: true\n"
         "  mhe:\n"
         "    max_failures: 7\n"
         "    initial_omega_variance: 2.0\n"
@@ -122,10 +116,6 @@ TEST(ManipulationConfigTest, NestedYamlOverridesRuntimeStructs) {
     EXPECT_DOUBLE_EQ(config.tasks.grasp.alignPositionTolerance, 0.05);
     EXPECT_DOUBLE_EQ(config.controller.tracker.velocityGain, 0.5);
     EXPECT_DOUBLE_EQ(config.controller.trajectory.baseReferenceOmega, 4.0);
-    EXPECT_DOUBLE_EQ(config.mpc.constraints.maxTorque, 2.5);
-    EXPECT_DOUBLE_EQ(config.mpc.constraints.maxForce, 120.0);
-    EXPECT_DOUBLE_EQ(config.mpc.constraints.maxActualForce, 140.0);
-    EXPECT_DOUBLE_EQ(config.mpc.constraints.maxActualTorque, 18.0);
     EXPECT_DOUBLE_EQ(config.mpc.constraints.maxLinearVelocity, 3.0);
     EXPECT_DOUBLE_EQ(config.mpc.constraints.maxAngularVelocity, 2.5);
     EXPECT_DOUBLE_EQ(config.mpc.constraints.maxJointVelocity, 2.0);
@@ -138,7 +128,6 @@ TEST(ManipulationConfigTest, NestedYamlOverridesRuntimeStructs) {
     EXPECT_EQ(config.safety.maxSolverFailures, 20);
     EXPECT_TRUE(config.wrench.enabled);
     EXPECT_EQ(config.wrench.backend, "mhe");
-    EXPECT_TRUE(config.wrench.actuatorEnabled);
     EXPECT_EQ(config.wrench.mhe.maxConsecutiveFailures, 7);
     EXPECT_DOUBLE_EQ(config.wrench.mhe.initialOmegaVariance, 2.0);
     EXPECT_DOUBLE_EQ(config.wrench.mhe.processJointStd, 0.2);
@@ -188,9 +177,12 @@ TEST(ManipulationConfigTest, RejectsUnknownKeysAndInvalidValues) {
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("grasp_node:\n  ros__parameters:\n    mass: 4.0\n")), std::runtime_error);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("run:\n  unknown_key: 1\n")), std::runtime_error);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("controller:\n  hover:\n    unknown_key: 1\n")), std::runtime_error);
-    EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("mpc:\n  max_torque: 2.5\n")), std::runtime_error);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription(
-        "mpc:\n  constraints:\n    max_force: 200.0\n    max_actual_force: 150.0\n")), std::runtime_error);
+        "mpc:\n  constraints:\n    max_torque: 2.5\n")), std::runtime_error);
+    EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription(
+        "mpc:\n  constraints:\n    max_force: 120.0\n")), std::runtime_error);
+    EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription(
+        "wrench:\n  actuator:\n    enabled: true\n")), std::runtime_error);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("run:\n  control_rate: 0.0\n")), std::runtime_error);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("robot:\n  aircraft_type: trirotor\n")), std::runtime_error);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription("robot:\n  com_offset: [0.0, 0.0, 0.0]\n")), std::runtime_error);

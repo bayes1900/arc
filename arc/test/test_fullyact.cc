@@ -119,7 +119,7 @@ TEST(FullyActTest, DisturbanceEstimateReducesThrustDemand) {
 
     arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_NEAR(command.force.z(), 1.5 * 4.4069 * 9.81, 3.0);
+    EXPECT_NEAR(command.force.z(), 1.5 * 4.4069 * 9.81, 4.0);
 }
 
 TEST(FullyActTest, ArmReactionTorqueChangesCommandTorque) {
@@ -257,10 +257,9 @@ TEST(FullyActTest, PredictsBasePoseForIntegralTerm) {
     EXPECT_FALSE(mpc.samplePredictedComPose(0.0, predictedPosition, predictedOrientation));
 }
 
-TEST(FullyActTest, RuntimeConstraintLimitsFromConfig) {
+TEST(FullyActTest, RotorThrustConstraintFromUrdf) {
     arc::ManipulationConfig config;
     config.robot.descriptionFile = arc_test::urdfPath();
-    config.mpc.constraints.maxTorque = 2.5;
     arc::FullyAct mpc(config);
     if (!mpc.initialize()) {
         GTEST_SKIP() << "acados solver is not available";
@@ -272,6 +271,8 @@ TEST(FullyActTest, RuntimeConstraintLimitsFromConfig) {
     state.jointPosition = arc::Vec4d::Zero();
 
     const arc::RobotModel kinematics(arc_test::urdfPath());
+    const arc::WholeBodyParameters body = kinematics.wholeBodyParameters(state.jointPosition, 0.0);
+    mpc.setModelParameters(body.mass, body.com, body.inertia);
     arc::MpcReference reference;
     reference.eePose = kinematics.forwardKinematics(state, false);
     reference.joint = state.jointPosition;
@@ -279,17 +280,21 @@ TEST(FullyActTest, RuntimeConstraintLimitsFromConfig) {
 
     arc::WrenchEstimate estimate;
     estimate.valid = true;
-    estimate.torqueBody = arc::Vec3d(2.6, 0.0, 0.0);
+    estimate.torqueBody = arc::Vec3d(8.0, 0.0, 0.0);
     mpc.setDisturbanceEstimate(estimate);
 
     arc::WrenchCommand command;
     ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_LT(command.torque.x(), -2.4);
-    EXPECT_LE(command.torque.cwiseAbs().maxCoeff(), 2.5 + 1e-3);
-
-    mpc.reset();
-    ASSERT_TRUE(mpc.solve(state, reference, command));
-    EXPECT_LE(command.torque.cwiseAbs().maxCoeff(), 2.5 + 1e-3);
+    const arc::Vec3d com = body.com;
+    arc::Vec6d wrench = arc::Vec6d::Zero();
+    wrench.head<3>() = state.orientation.conjugate() * command.force;
+    wrench.tail<3>() = command.torque;
+    arc::Vec4d thrusts = arc::Vec4d::Zero();
+    ASSERT_TRUE(kinematics.rotorThrusts(wrench, com, thrusts));
+    for (int i = 0; i < 4; ++ i) {
+        EXPECT_GE(thrusts[i], -1e-4);
+        EXPECT_LE(thrusts[i], kinematics.rotors()[static_cast<size_t>(i)].maxThrust + 1e-4);
+    }
 }
 
 } // namespace

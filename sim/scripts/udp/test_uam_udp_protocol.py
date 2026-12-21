@@ -15,7 +15,7 @@ from uam_udp_protocol import (
 
 
 class UdpProtocolTest(unittest.TestCase):
-    def testStateRoundTripIncludesWrench(self):
+    def testStateRoundTripIncludesDisturbanceTruth(self):
         payload = encodeState(
             1.25,
             [1.0, 2.0, 3.0],
@@ -25,10 +25,6 @@ class UdpProtocolTest(unittest.TestCase):
             [0.0, 1.4, 1.3, 1.4, 0.0, 0.0],
             [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             0.5,
-            actuatorWrench={
-                "force_world": [4.0, 0.0, -2.0],
-                "torque_body": [0.1, 0.2, 0.3],
-            },
             disturbanceTruth={
                 "force_world": [1.0, 2.0, 3.0],
                 "torque_body": [0.0, 0.0, 0.5],
@@ -36,8 +32,7 @@ class UdpProtocolTest(unittest.TestCase):
         )
         state = decodeState(payload)
         self.assertIsNotNone(state)
-        self.assertEqual(state["actuator_wrench"]["force_world"], [4.0, 0.0, -2.0])
-        self.assertEqual(state["actuator_wrench"]["torque_body"], [0.1, 0.2, 0.3])
+        self.assertNotIn("actuator_wrench", state)
         self.assertEqual(state["disturbance_truth"]["force_world"], [1.0, 2.0, 3.0])
         self.assertEqual(state["disturbance_truth"]["torque_body"], [0.0, 0.0, 0.5])
 

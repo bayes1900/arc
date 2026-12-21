@@ -11,5 +11,3 @@ controller:
 mpc:
   underact:
     warm_start_trajectory: false
-  constraints:
-    max_torque: 2.5

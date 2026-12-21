@@ -89,8 +89,6 @@ class IsaacUamBridge(Node):
             self.truthOdomPub = self.create_publisher(
                 Odometry, self.truthOdomTopic, 100)
         self.jointPub = self.create_publisher(JointState, "joint_states", 5)
-        self.actuatorWrenchPub = self.create_publisher(
-            ActuatorWrench, "actuator/wrench", 20)
         self.wrenchTruthPub = self.create_publisher(
             ActuatorWrench, "sim/wrench_truth", 20)
         self.clockPub = self.create_publisher(Clock, "/clock", 10)
@@ -355,19 +353,6 @@ class IsaacUamBridge(Node):
         joints.position = [float(v) for v in state["joint_position"]]
         joints.velocity = [float(v) for v in state["joint_velocity"]]
         self.jointPub.publish(joints)
-
-        actuatorWrench = state.get("actuator_wrench")
-        if actuatorWrench is not None:
-            wrench = ActuatorWrench()
-            wrench.header.stamp = stamp
-            wrench.header.frame_id = self.odomFrame
-            wrench.force_world.x = float(actuatorWrench["force_world"][0])
-            wrench.force_world.y = float(actuatorWrench["force_world"][1])
-            wrench.force_world.z = float(actuatorWrench["force_world"][2])
-            wrench.torque_body.x = float(actuatorWrench["torque_body"][0])
-            wrench.torque_body.y = float(actuatorWrench["torque_body"][1])
-            wrench.torque_body.z = float(actuatorWrench["torque_body"][2])
-            self.actuatorWrenchPub.publish(wrench)
 
         disturbanceTruth = state.get("disturbance_truth")
         if disturbanceTruth is not None:
