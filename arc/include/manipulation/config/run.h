@@ -29,9 +29,7 @@ struct RunConfig {
         misc::require(std::isfinite(minTargetZ), "run.min_target_z must be finite");
         misc::require(!baseFrame.empty() && !worldFrame.empty(), "run frames must not be empty");
         misc::require(baseFrame != worldFrame, "run.base_frame and run.world_frame must differ");
-        misc::require(taskType == "grasp" || taskType == "press_button"
-            || taskType == "pull_lever" || taskType == "push_slider",
-            "run.task_type must be grasp, press_button, pull_lever, or push_slider");
+        misc::require(taskType == "grasp" || taskType == "press_button" || taskType == "pull_lever" || taskType == "push_slider", "run.task_type must be grasp, press_button, pull_lever, or push_slider");
     }
     std::string summary() const {
         std::ostringstream out;

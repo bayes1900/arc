@@ -34,12 +34,13 @@ struct SafetyConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {maxTilt, "safety.max_tilt"}, {odomTimeout, "safety.odom_timeout"},
-                {jointTimeout, "safety.joint_timeout"}, {maxSolveTimeMs, "safety.max_solve_time_ms"},
-                {lioStatusTimeout, "safety.lio_status_timeout"},
-                {lioHoldTimeout, "safety.lio_hold_timeout"},
-                {lioAbortTimeout, "safety.lio_abort_timeout"},
-                {jointMargin, "safety.joint_margin"}}) {
+            {maxTilt, "safety.max_tilt"}, {odomTimeout, "safety.odom_timeout"},
+            {jointTimeout, "safety.joint_timeout"}, {maxSolveTimeMs, "safety.max_solve_time_ms"},
+            {lioStatusTimeout, "safety.lio_status_timeout"},
+            {lioHoldTimeout, "safety.lio_hold_timeout"},
+            {lioAbortTimeout, "safety.lio_abort_timeout"},
+            {jointMargin, "safety.joint_margin"}}
+        ) {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(maxTilt > 0.0 && maxTilt < 0.5 * __pi__, "safety.max_tilt must be in (0, pi/2)");
@@ -47,13 +48,11 @@ struct SafetyConfig {
         misc::require(jointTimeout > 0.0, "safety.joint_timeout must be > 0");
         misc::require(maxSolveTimeMs > 0.0, "safety.max_solve_time_ms must be > 0");
         misc::require(solverHoldFailures >= 1, "safety.solver_hold_failures must be >= 1");
-        misc::require(maxSolverFailures >= solverHoldFailures,
-            "safety.max_solver_failures must be >= solver_hold_failures");
+        misc::require(maxSolverFailures >= solverHoldFailures, "safety.max_solver_failures must be >= solver_hold_failures");
         misc::require(maxRecoveryEpisodes >= 1, "safety.max_recovery_episodes must be >= 1");
         misc::require(lioStatusTimeout > 0.0, "safety.lio_status_timeout must be > 0");
         misc::require(lioHoldTimeout >= 0.0, "safety.lio_hold_timeout must be >= 0");
-        misc::require(lioAbortTimeout >= lioHoldTimeout,
-            "safety.lio_abort_timeout must be >= safety.lio_hold_timeout");
+        misc::require(lioAbortTimeout >= lioHoldTimeout, "safety.lio_abort_timeout must be >= safety.lio_hold_timeout");
         misc::require(jointMargin >= 0.0, "safety.joint_margin must be >= 0");
     }
     std::string summary() const {

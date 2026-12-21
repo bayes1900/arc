@@ -48,22 +48,23 @@ struct WrenchMheConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {initialOmegaVariance, "wrench.mhe.initial_omega_variance"},
-                {initialForceVariance, "wrench.mhe.initial_force_variance"},
-                {initialTorqueVariance, "wrench.mhe.initial_torque_variance"},
-                {initialJointVariance, "wrench.mhe.initial_joint_variance"},
-                {initialJointVelocityVariance, "wrench.mhe.initial_joint_velocity_variance"},
-                {processOmegaStd, "wrench.mhe.process_omega_std"},
-                {processForceStd, "wrench.mhe.process_force_std"},
-                {processTorqueStd, "wrench.mhe.process_torque_std"},
-                {processJointStd, "wrench.mhe.process_joint_std"},
-                {processJointVelocityStd, "wrench.mhe.process_joint_velocity_std"},
-                {measurementForceStd, "wrench.mhe.measurement_force_std"},
-                {measurementOmegaStd, "wrench.mhe.measurement_omega_std"},
-                {measurementJointStd, "wrench.mhe.measurement_joint_std"},
-                {measurementJointVelocityStd, "wrench.mhe.measurement_joint_velocity_std"},
-                {arrivalVarianceMin, "wrench.mhe.arrival_variance_min"},
-                {arrivalVarianceMax, "wrench.mhe.arrival_variance_max"}}) {
+            {initialOmegaVariance, "wrench.mhe.initial_omega_variance"},
+            {initialForceVariance, "wrench.mhe.initial_force_variance"},
+            {initialTorqueVariance, "wrench.mhe.initial_torque_variance"},
+            {initialJointVariance, "wrench.mhe.initial_joint_variance"},
+            {initialJointVelocityVariance, "wrench.mhe.initial_joint_velocity_variance"},
+            {processOmegaStd, "wrench.mhe.process_omega_std"},
+            {processForceStd, "wrench.mhe.process_force_std"},
+            {processTorqueStd, "wrench.mhe.process_torque_std"},
+            {processJointStd, "wrench.mhe.process_joint_std"},
+            {processJointVelocityStd, "wrench.mhe.process_joint_velocity_std"},
+            {measurementForceStd, "wrench.mhe.measurement_force_std"},
+            {measurementOmegaStd, "wrench.mhe.measurement_omega_std"},
+            {measurementJointStd, "wrench.mhe.measurement_joint_std"},
+            {measurementJointVelocityStd, "wrench.mhe.measurement_joint_velocity_std"},
+            {arrivalVarianceMin, "wrench.mhe.arrival_variance_min"},
+            {arrivalVarianceMax, "wrench.mhe.arrival_variance_max"}}
+        ) {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(maxConsecutiveFailures >= 1, "wrench.mhe.max_failures must be >= 1");
@@ -71,8 +72,7 @@ struct WrenchMheConfig {
         misc::require(initialForceVariance > 0.0, "wrench.mhe.initial_force_variance must be > 0");
         misc::require(initialTorqueVariance > 0.0, "wrench.mhe.initial_torque_variance must be > 0");
         misc::require(initialJointVariance > 0.0, "wrench.mhe.initial_joint_variance must be > 0");
-        misc::require(initialJointVelocityVariance > 0.0,
-            "wrench.mhe.initial_joint_velocity_variance must be > 0");
+        misc::require(initialJointVelocityVariance > 0.0, "wrench.mhe.initial_joint_velocity_variance must be > 0");
         misc::require(processOmegaStd > 0.0, "wrench.mhe.process_omega_std must be > 0");
         misc::require(processForceStd > 0.0, "wrench.mhe.process_force_std must be > 0");
         misc::require(processTorqueStd > 0.0, "wrench.mhe.process_torque_std must be > 0");
@@ -81,8 +81,7 @@ struct WrenchMheConfig {
         misc::require(measurementForceStd > 0.0, "wrench.mhe.measurement_force_std must be > 0");
         misc::require(measurementOmegaStd > 0.0, "wrench.mhe.measurement_omega_std must be > 0");
         misc::require(measurementJointStd > 0.0, "wrench.mhe.measurement_joint_std must be > 0");
-        misc::require(measurementJointVelocityStd > 0.0,
-            "wrench.mhe.measurement_joint_velocity_std must be > 0");
+        misc::require(measurementJointVelocityStd > 0.0, "wrench.mhe.measurement_joint_velocity_std must be > 0");
         misc::require(arrivalVarianceMin > 0.0, "wrench.mhe.arrival_variance_min must be > 0");
         misc::require(arrivalVarianceMax > arrivalVarianceMin, "wrench.mhe.arrival_variance_max must exceed min");
     }
@@ -139,20 +138,21 @@ struct WrenchConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {imuTimeout, "wrench.imu_timeout"},
-                {velocityFilterTau, "wrench.filters.velocity_tau"},
-                {forceFilterTau, "wrench.filters.force_tau"},
-                {torqueFilterTau, "wrench.filters.torque_tau"},
-                {calibDuration, "wrench.calibration.duration"},
-                {calibMaxLinearSpeed, "wrench.calibration.max_linear_speed"},
-                {calibMaxAngularSpeed, "wrench.calibration.max_angular_speed"},
-                {forceThreshold, "wrench.gate.force_threshold"},
-                {torqueThreshold, "wrench.gate.torque_threshold"},
-                {forceSteepness, "wrench.gate.force_steepness"},
-                {torqueSteepness, "wrench.gate.torque_steepness"},
-                {forceLimit, "wrench.limits.force"}, {torqueLimit, "wrench.limits.torque"},
-                {forceRateLimit, "wrench.limits.force_rate"},
-                {torqueRateLimit, "wrench.limits.torque_rate"}}) {
+            {imuTimeout, "wrench.imu_timeout"},
+            {velocityFilterTau, "wrench.filters.velocity_tau"},
+            {forceFilterTau, "wrench.filters.force_tau"},
+            {torqueFilterTau, "wrench.filters.torque_tau"},
+            {calibDuration, "wrench.calibration.duration"},
+            {calibMaxLinearSpeed, "wrench.calibration.max_linear_speed"},
+            {calibMaxAngularSpeed, "wrench.calibration.max_angular_speed"},
+            {forceThreshold, "wrench.gate.force_threshold"},
+            {torqueThreshold, "wrench.gate.torque_threshold"},
+            {forceSteepness, "wrench.gate.force_steepness"},
+            {torqueSteepness, "wrench.gate.torque_steepness"},
+            {forceLimit, "wrench.limits.force"}, {torqueLimit, "wrench.limits.torque"},
+            {forceRateLimit, "wrench.limits.force_rate"},
+            {torqueRateLimit, "wrench.limits.torque_rate"}}
+        ) {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(backend == "analytic" || backend == "mhe", "wrench.backend must be analytic or mhe");

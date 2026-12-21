@@ -113,23 +113,24 @@ struct GraspTaskConfig {
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-                {approachOffset, "tasks.grasp.approach_offset"},
-                {alignPositionTolerance, "tasks.grasp.align_tolerance.position"},
-                {alignRotationTolerance, "tasks.grasp.align_tolerance.rotation"},
-                {approachPositionTolerance, "tasks.grasp.approach_tolerance.position"},
-                {approachRotationTolerance, "tasks.grasp.approach_tolerance.rotation"},
-                {targetStableDuration, "tasks.grasp.target_stable_duration"},
-                {targetLostTimeout, "tasks.grasp.target_lost_timeout"},
-                {approachTimeout, "tasks.grasp.approach_timeout"},
-                {alignTimeout, "tasks.grasp.align_timeout"},
-                {alignStableDuration, "tasks.grasp.align_stable_duration"},
-                {closeTimeout, "tasks.grasp.close_timeout"},
-                {liftDuration, "tasks.grasp.lift_duration"},
-                {minLiftDuration, "tasks.grasp.min_lift_duration"},
-                {verifyTimeout, "tasks.grasp.verify_timeout"},
-                {placeDuration, "tasks.grasp.place_duration"},
-                {retreatDuration, "tasks.grasp.retreat_duration"},
-                {liftHeight, "tasks.grasp.lift_height"}}) {
+            {approachOffset, "tasks.grasp.approach_offset"},
+            {alignPositionTolerance, "tasks.grasp.align_tolerance.position"},
+            {alignRotationTolerance, "tasks.grasp.align_tolerance.rotation"},
+            {approachPositionTolerance, "tasks.grasp.approach_tolerance.position"},
+            {approachRotationTolerance, "tasks.grasp.approach_tolerance.rotation"},
+            {targetStableDuration, "tasks.grasp.target_stable_duration"},
+            {targetLostTimeout, "tasks.grasp.target_lost_timeout"},
+            {approachTimeout, "tasks.grasp.approach_timeout"},
+            {alignTimeout, "tasks.grasp.align_timeout"},
+            {alignStableDuration, "tasks.grasp.align_stable_duration"},
+            {closeTimeout, "tasks.grasp.close_timeout"},
+            {liftDuration, "tasks.grasp.lift_duration"},
+            {minLiftDuration, "tasks.grasp.min_lift_duration"},
+            {verifyTimeout, "tasks.grasp.verify_timeout"},
+            {placeDuration, "tasks.grasp.place_duration"},
+            {retreatDuration, "tasks.grasp.retreat_duration"},
+            {liftHeight, "tasks.grasp.lift_height"}}
+        ) {
             misc::requireFinite(item.first, item.second);
         }
         misc::requireVec3(approachAxisInTarget, "tasks.grasp.approach_axis");
@@ -155,8 +156,7 @@ struct GraspTaskConfig {
         misc::require(liftHeight >= 0.0, "tasks.grasp.lift_height must be >= 0");
         misc::require(maxRetries >= 0, "tasks.grasp.max_retries must be >= 0");
         verify.validate();
-        misc::require(liftHeight >= verify.minObjectRise,
-            "tasks.grasp.lift_height must be >= tasks.grasp.verify.min_object_rise");
+        misc::require(liftHeight >= verify.minObjectRise, "tasks.grasp.lift_height must be >= tasks.grasp.verify.min_object_rise");
     }
 };
 
