@@ -1,5 +1,6 @@
 #pragma once
 
+#include <base/filter.h>
 #include <base/iarc.h>
 #include <base/ros.h>
 
@@ -516,9 +517,11 @@ private:
         const WrenchEstimate estimate = wrenchEstimator_->update(
             estimatorState, estimatorCommand, measuredDt, allowCalibration, armTorque,
             imuSample, actuatorSample);
-        const int wrenchState = wrenchEstimator_->running() ? 2 : (wrenchEstimator_->calibrating() ? 1 : 0);
+        const int wrenchState = wrenchEstimator_->running() ? 2
+            : (wrenchEstimator_->calibrating() ? 1 : (wrenchEstimator_->suspended() ? 3 : 0));
         if (wrenchState != lastWrenchState_) {
-            const char* stateName = wrenchState == 2 ? "running" : (wrenchState == 1 ? "calibrating" : "stopped");
+            const char* stateName = wrenchState == 2 ? "running"
+                : (wrenchState == 1 ? "calibrating" : (wrenchState == 3 ? "suspended" : "stopped"));
             RCLCPP_INFO(node_->get_logger(), "wrench estimator %s", stateName);
             lastWrenchState_ = wrenchState;
         }

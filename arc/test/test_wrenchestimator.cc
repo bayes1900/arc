@@ -235,6 +235,107 @@ TEST(WrenchEstimatorTest, RunningStopsWhenVelocityExceedsStopThreshold) {
     EXPECT_FALSE(estimate.valid);
     EXPECT_FALSE(estimator.running());
     EXPECT_FALSE(estimator.calibrating());
+    EXPECT_TRUE(estimator.suspended());
+    EXPECT_TRUE(estimator.calibrationValid());
+}
+
+TEST(WrenchEstimatorTest, SuspendedRecoversWithoutRecalibration) {
+    arc::WrenchEstimator estimator = makeEstimator();
+    arc::WrenchCommand command = hoverCommand();
+    arc::UamState state = makeState(0.0);
+    for (int i = 0; i < 14; ++ i) {
+        state.stamp = 0.1 * i;
+        estimator.update(state, command, 0.1, true);
+    }
+    ASSERT_TRUE(estimator.running());
+    state.stamp = 1.5;
+    state.velocity.x() = 2.0;
+    arc::WrenchEstimate estimate = estimator.update(state, command, 0.1, false);
+    EXPECT_FALSE(estimate.valid);
+    EXPECT_TRUE(estimator.suspended());
+    EXPECT_TRUE(estimator.calibrationValid());
+
+    state.stamp = 1.6;
+    state.velocity.setZero();
+    estimate = estimator.update(state, command, 0.1, false);
+    EXPECT_TRUE(estimator.running());
+    EXPECT_FALSE(estimator.suspended());
+    EXPECT_TRUE(estimate.valid);
+    EXPECT_NEAR(estimate.forceWorld.z(), 0.0, 1e-9);
+}
+
+TEST(WrenchEstimatorTest, ModelChangeMarksCalibrationStaleAndRecalibrates) {
+    arc::WrenchEstimator estimator = makeEstimator();
+    const arc::WrenchCommand command = hoverCommand();
+    arc::UamState state = makeState(0.0);
+    for (int i = 0; i < 14; ++ i) {
+        state.stamp = 0.1 * i;
+        estimator.update(state, command, 0.1, true);
+    }
+    ASSERT_TRUE(estimator.running());
+    arc::WrenchModel model = makeModel();
+    model.mass = 2.0;
+    estimator.setModel(model);
+    EXPECT_TRUE(estimator.running());
+    EXPECT_FALSE(estimator.calibrating());
+    EXPECT_FALSE(estimator.suspended());
+    EXPECT_TRUE(estimator.calibrationValid());
+    EXPECT_TRUE(estimator.calibrationStale());
+
+    arc::WrenchCommand newCommand = hoverCommand();
+    newCommand.force = arc::Vec3d(0.0, 0.0, 2.0 * 9.81);
+    state.stamp = 1.4;
+    arc::WrenchEstimate estimate = estimator.update(state, newCommand, 0.1, true);
+    EXPECT_FALSE(estimate.valid);
+    EXPECT_TRUE(estimator.calibrating());
+    for (int i = 0; i < 6; ++ i) {
+        state.stamp = 1.5 + 0.1 * i;
+        estimator.update(state, newCommand, 0.1, true);
+    }
+    ASSERT_TRUE(estimator.running());
+    EXPECT_FALSE(estimator.calibrationStale());
+    state.stamp = 2.2;
+    estimate = estimator.update(state, newCommand, 0.1, true);
+    EXPECT_TRUE(estimate.valid);
+    EXPECT_NEAR(estimate.forceWorld.z(), 0.0, 1e-9);
+}
+
+TEST(WrenchEstimatorTest, CalibrationAbortPreservesPreviousOffset) {
+    arc::WrenchEstimator estimator = makeEstimator();
+    arc::WrenchCommand command = hoverCommand();
+    command.force = arc::Vec3d(0.0, 0.0, 9.0);
+    arc::UamState state = makeState(0.0);
+    for (int i = 0; i < 14; ++ i) {
+        state.stamp = 0.1 * i;
+        estimator.update(state, command, 0.1, true);
+    }
+    ASSERT_TRUE(estimator.running());
+    EXPECT_TRUE(estimator.calibrationValid());
+    arc::WrenchModel model = makeModel();
+    model.mass = 2.0;
+    estimator.setModel(model);
+    EXPECT_TRUE(estimator.calibrationStale());
+
+    arc::WrenchCommand newCommand = hoverCommand();
+    newCommand.force = arc::Vec3d(0.0, 0.0, 2.0 * 9.81 - 1.0);
+    state.stamp = 1.4;
+    arc::WrenchEstimate estimate = estimator.update(state, newCommand, 0.1, true);
+    EXPECT_FALSE(estimate.valid);
+    ASSERT_TRUE(estimator.calibrating());
+    EXPECT_TRUE(estimator.calibrationValid());
+
+    state.stamp = 1.5;
+    estimate = estimator.update(state, newCommand, 0.1, false);
+    EXPECT_FALSE(estimate.valid);
+    EXPECT_FALSE(estimator.calibrating());
+    EXPECT_TRUE(estimator.running());
+    EXPECT_TRUE(estimator.calibrationValid());
+    EXPECT_TRUE(estimator.calibrationStale());
+
+    state.stamp = 1.6;
+    estimate = estimator.update(state, newCommand, 0.1, false);
+    EXPECT_TRUE(estimate.valid);
+    EXPECT_NEAR(estimate.forceWorld.z(), 0.19, 1e-9);
 }
 
 TEST(WrenchEstimatorTest, UsesEscActuatorFeedbackWhenMeasured) {

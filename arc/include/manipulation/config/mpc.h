@@ -100,8 +100,8 @@ struct MpcConstraintConfig {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
             {maxLinearVelocity, "mpc.constraints.max_linear_velocity"},
             {maxAngularVelocity, "mpc.constraints.max_angular_velocity"},
-            {maxJointVelocity, "mpc.constraints.max_joint_velocity"}}
-        ) {
+            {maxJointVelocity, "mpc.constraints.max_joint_velocity"}
+        }) {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(maxLinearVelocity > 0.0, "mpc.constraints.max_linear_velocity must be > 0");

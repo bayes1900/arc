@@ -21,7 +21,7 @@ public:
         if (state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-6 && command.force.norm() > 1e-6) {
             const Eigen::Quaterniond orientation = state.orientation.normalized();
             const Vec3d rpy = misc::rpyFromQuaternion(orientation);
-            const Eigen::Quaterniond desired = orientationFromForce_(command.force, rpy[2]);
+            const Eigen::Quaterniond desired = misc::orientationFromForce(command.force, rpy[2]);
             Eigen::Quaterniond error = orientation.conjugate() * desired;
             if (error.w() < 0.0) {
                 error.coeffs() *= -1.0;
@@ -50,21 +50,6 @@ public:
     }
 
 private:
-    static Eigen::Quaterniond orientationFromForce_(const Vec3d& forceWorld, double yaw) {
-        const Vec3d bodyZ = forceWorld.normalized();
-        Vec3d bodyY = bodyZ.cross(Vec3d(std::cos(yaw), std::sin(yaw), 0.0));
-        if (bodyY.norm() < 1e-6) {
-            const Vec3d reference = std::abs(bodyZ.x()) < 0.9 ? Vec3d::UnitX() : Vec3d::UnitY();
-            bodyY = bodyZ.cross(reference);
-        }
-        bodyY.normalize();
-        const Vec3d bodyX = bodyY.cross(bodyZ);
-        Mat3d rotation;
-        rotation.col(0) = bodyX;
-        rotation.col(1) = bodyY;
-        rotation.col(2) = bodyZ;
-        return Eigen::Quaterniond(rotation).normalized();
-    }
     Vec3d hoverForce_(const UamState& state, double mass, const Vec3d* position) {
         if (!state.position.allFinite() || !state.velocity.allFinite()) {
             return -mass * gravity_;

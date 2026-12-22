@@ -1,9 +1,9 @@
 #pragma once
 
+#include <base/filter.h>
 #include <base/iarc.h>
 #include <manipulation/config/wrench.h>
 #include <manipulation/core/data.h>
-#include <manipulation/wrench/filter.h>
 #include <manipulation/wrench/imu.h>
 
 namespace arc {
@@ -37,10 +37,10 @@ public:
 
 public:
     void setModel(const WrenchModel& model) {
-        const bool resetNeeded = model.mass != model_.mass || !model.gravity.isApprox(model_.gravity, 1e-12);
+        const bool calibrationAffected = model.mass != model_.mass || !model.gravity.isApprox(model_.gravity, 1e-12);
         model_ = model;
-        if (resetNeeded) {
-            reset();
+        if (calibrationAffected) {
+            invalidateCalibration_();
         }
     }
     const Vec3d& rawDistForceWorld() const {
@@ -77,7 +77,7 @@ public:
         filteredCommandTorqueBody_.setZero();
         actuatorForceWorld_.setZero();
         actuatorTorqueBody_.setZero();
-        resetCalibration_();
+        clearCalibration_();
         resetGate_();
         measurement_ = WrenchEstimate();
         rawDist_ = WrenchEstimate();
@@ -126,19 +126,32 @@ public:
     bool calibrating() const {
         return state_ == State::CALIBRATING;
     }
+    bool suspended() const {
+        return state_ == State::SUSPENDED;
+    }
+    bool calibrationValid() const {
+        return calibrationValid_;
+    }
+    bool calibrationStale() const {
+        return calibrationStale_;
+    }
 
 private:
     enum class State : uint8_t {
         STOPPED = 0,
         CALIBRATING = 1,
         RUNNING = 2,
+        SUSPENDED = 3,
     };
     Vec3d inertialTorque_(const Vec3d& angularVelocity, const Vec3d& angularAcceleration) const {
         return model_.inertia * angularAcceleration + angularVelocity.cross(model_.inertia * angularVelocity);
     }
     static bool imuSampleValid_(const UamState& state, const WrenchImuSample& imu) {
-        return imu.valid && state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-9
-            && imu.specificForceBody.allFinite() && imu.angularVelocityBody.allFinite();
+        return imu.valid
+            && state.orientation.coeffs().allFinite()
+            && state.orientation.squaredNorm() > 1e-9
+            && imu.specificForceBody.allFinite()
+            && imu.angularVelocityBody.allFinite();
     }
     void resetSourceFilters_() {
         sensorFilter_.reset();
@@ -200,27 +213,38 @@ private:
         actuatorForceWorld_ = filteredCommandForceWorld_;
         actuatorTorqueBody_ = filteredCommandTorqueBody_;
     }
-    static bool belowThreshold_(const Vec3d& value, const Vec3d& threshold) {
-        return std::abs(value[0]) < threshold[0] && std::abs(value[1]) < threshold[1] && std::abs(value[2]) < threshold[2];
-    }
     bool calibrationVelocityBelow_(const UamState& state) const {
-        return belowThreshold_(state.velocity, config_.linVelThreshCalib) && belowThreshold_(state.angularVelocity, config_.angVelThreshCalib);
+        return misc::belowThreshold(state.velocity, config_.linVelThreshCalib) && misc::belowThreshold(state.angularVelocity, config_.angVelThreshCalib);
     }
     bool runningVelocityBelow_(const UamState& state) const {
-        return belowThreshold_(state.velocity, config_.linVelThreshStop) && belowThreshold_(state.angularVelocity, config_.angVelThreshStop);
+        return misc::belowThreshold(state.velocity, config_.linVelThreshStop) && misc::belowThreshold(state.angularVelocity, config_.angVelThreshStop);
     }
     bool wrenchBelowCalibration_(const WrenchEstimate& wrench) const {
-        return belowThreshold_(wrench.forceWorld, config_.extForceThreshCalib) && belowThreshold_(wrench.torqueBody, config_.extTorqueThreshCalib);
+        return misc::belowThreshold(wrench.forceWorld, config_.extForceThreshCalib) && misc::belowThreshold(wrench.torqueBody, config_.extTorqueThreshCalib);
     }
     void startCalibration_() {
         state_ = State::CALIBRATING;
-        resetCalibration_();
+        resetCalibrationSamples_();
         resetGate_();
     }
-    void abortCalibration_() {
-        state_ = State::STOPPED;
-        resetCalibration_();
+    void abortCalibration_(bool velocityWithinStop) {
+        resetCalibrationSamples_();
         resetGate_();
+        if (!calibrationValid_) {
+            state_ = State::STOPPED;
+        } else {
+            state_ = velocityWithinStop ? State::RUNNING : State::SUSPENDED;
+        }
+    }
+    void invalidateCalibration_() {
+        if (state_ == State::CALIBRATING) {
+            resetCalibrationSamples_();
+            resetGate_();
+            state_ = calibrationValid_ ? State::SUSPENDED : State::STOPPED;
+        }
+        if (calibrationValid_) {
+            calibrationStale_ = true;
+        }
     }
     void updateCalibration_(const WrenchEstimate& rawDist, double dt) {
         ++ calibSamples_;
@@ -232,6 +256,8 @@ private:
         }
         forceOffset_ = forceSum_ / static_cast<double>(calibSamples_);
         torqueOffset_ = torqueSum_ / static_cast<double>(calibSamples_);
+        calibrationValid_ = true;
+        calibrationStale_ = false;
         state_ = State::RUNNING;
     }
     WrenchEstimate runningEstimate_(const WrenchEstimate& rawDist) {
@@ -239,8 +265,8 @@ private:
         const Vec3d calibratedTorque = rawDist.torqueBody - torqueOffset_;
         WrenchEstimate estimate;
         for (int i = 0; i < 3; ++ i) {
-            forceGate_[i] = sigmoid_(std::abs(calibratedForce[i]), config_.forceThreshold, config_.forceSteepness);
-            torqueGate_[i] = sigmoid_(std::abs(calibratedTorque[i]), config_.torqueThreshold, config_.torqueSteepness);
+            forceGate_[i] = misc::sigmoid(std::abs(calibratedForce[i]), config_.forceThreshold, config_.forceSteepness);
+            torqueGate_[i] = misc::sigmoid(std::abs(calibratedTorque[i]), config_.torqueThreshold, config_.torqueSteepness);
             estimate.forceWorld[i] = std::clamp(calibratedForce[i] * forceGate_[i], -config_.extForceLimit[i], config_.extForceLimit[i]);
             estimate.torqueBody[i] = std::clamp(calibratedTorque[i] * torqueGate_[i], -config_.extTorqueLimit[i], config_.extTorqueLimit[i]);
         }
@@ -257,7 +283,7 @@ private:
             }
             case State::CALIBRATING: {
                 if (!allowCalibration || !runningVelocityBelow_(state) || !wrenchBelowCalibration_(rawDist)) {
-                    abortCalibration_();
+                    abortCalibration_(runningVelocityBelow_(state));
                 } else {
                     updateCalibration_(rawDist, dt);
                 }
@@ -265,30 +291,46 @@ private:
             }
             case State::RUNNING: {
                 if (!runningVelocityBelow_(state)) {
-                    state_ = State::STOPPED;
-                    resetCalibration_();
+                    state_ = State::SUSPENDED;
                     resetGate_();
+                    return WrenchEstimate();
+                }
+                if (calibrationStale_ && allowCalibration && calibrationVelocityBelow_(state) && wrenchBelowCalibration_(rawDist)) {
+                    startCalibration_();
                     return WrenchEstimate();
                 }
                 return runningEstimate_(rawDist);
             }
+            case State::SUSPENDED: {
+                if (calibrationStale_ && allowCalibration && calibrationVelocityBelow_(state) && wrenchBelowCalibration_(rawDist)) {
+                    startCalibration_();
+                    return WrenchEstimate();
+                }
+                if (runningVelocityBelow_(state)) {
+                    state_ = State::RUNNING;
+                    return runningEstimate_(rawDist);
+                }
+                return WrenchEstimate();
+            }
         }
         return WrenchEstimate();
     }
-    void resetCalibration_() {
-        forceOffset_.setZero();
-        torqueOffset_.setZero();
+    void resetCalibrationSamples_() {
         forceSum_.setZero();
         torqueSum_.setZero();
         calibSamples_ = 0;
         calibTime_ = 0.0;
     }
+    void clearCalibration_() {
+        forceOffset_.setZero();
+        torqueOffset_.setZero();
+        calibrationValid_ = false;
+        calibrationStale_ = false;
+        resetCalibrationSamples_();
+    }
     void resetGate_() {
         forceGate_.fill(0.0);
         torqueGate_.fill(0.0);
-    }
-    static double sigmoid_(double value, double threshold, double steepness) {
-        return 1.0 / (1.0 + std::exp(-steepness * (value - threshold)));
     }
 
 private:
@@ -314,6 +356,8 @@ private:
     Vec3d actuatorTorqueBody_{Vec3d::Zero()};
     WrenchEstimate measurement_;
     WrenchEstimate rawDist_;
+    bool calibrationValid_{false};
+    bool calibrationStale_{false};
     Vec3d forceOffset_{Vec3d::Zero()};
     Vec3d torqueOffset_{Vec3d::Zero()};
     Vec3d forceSum_{Vec3d::Zero()};

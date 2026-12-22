@@ -54,6 +54,14 @@ inline double logit(double v) {
     return log(v / (1.0 - v));
 }
 
+inline double sigmoid(double value, double threshold, double steepness) {
+    return 1.0 / (1.0 + std::exp(-steepness * (value - threshold)));
+}
+
+inline bool belowThreshold(const Eigen::Vector3d& value, const Eigen::Vector3d& threshold) {
+    return std::abs(value[0]) < threshold[0] && std::abs(value[1]) < threshold[1] && std::abs(value[2]) < threshold[2];
+}
+
 inline double normalizeAngle(double angle) {
     constexpr double pi = 3.14159265358979323846;
     while (angle > pi) {
@@ -176,6 +184,65 @@ inline Eigen::Quaterniond advanceOrientation(
 
 inline double clampValue(double value, double lower, double upper) {
     return std::max(lower, std::min(upper, value));
+}
+
+inline double smoothStep(double elapsed, double duration) {
+    if (duration <= 1e-6) {
+        return 1.0;
+    }
+    const double fraction = std::clamp(elapsed / duration, 0.0, 1.0);
+    return fraction * fraction * (3.0 - 2.0 * fraction);
+}
+
+inline double filterAlpha(double gain, double controlDt, double dt) {
+    if (gain <= 0.0 || gain >= 1.0) {
+        return 1.0;
+    }
+    const double timeConstant = -controlDt / std::log(1.0 - gain);
+    return 1.0 - std::exp(-dt / timeConstant);
+}
+
+inline Eigen::Quaterniond normalizedQuaternion(const Eigen::Quaterniond& input) {
+    const double norm = input.norm();
+    if (!(norm > 1e-4) || !std::isfinite(norm)) {
+        return Eigen::Quaterniond::Identity();
+    }
+    Eigen::Quaterniond result = input;
+    result.coeffs() /= norm;
+    if (result.w() < 0.0) {
+        result.coeffs() *= -1.0;
+    }
+    return result;
+}
+
+inline Eigen::Quaterniond orientationFromForce(const Eigen::Vector3d& forceWorld, double yaw) {
+    const Eigen::Vector3d bodyZ = forceWorld.normalized();
+    Eigen::Vector3d bodyY = bodyZ.cross(Eigen::Vector3d(std::cos(yaw), std::sin(yaw), 0.0));
+    if (bodyY.norm() < 1e-6) {
+        const Eigen::Vector3d reference = std::abs(bodyZ.x()) < 0.9 ? Eigen::Vector3d::UnitX() : Eigen::Vector3d::UnitY();
+        bodyY = bodyZ.cross(reference);
+    }
+    bodyY.normalize();
+    const Eigen::Vector3d bodyX = bodyY.cross(bodyZ);
+    Eigen::Matrix3d rotation;
+    rotation.col(0) = bodyX;
+    rotation.col(1) = bodyY;
+    rotation.col(2) = bodyZ;
+    return Eigen::Quaterniond(rotation).normalized();
+}
+
+inline Eigen::Vector3d normalizedVector(const Eigen::Vector3d& value, const char* message) {
+    if (!value.allFinite() || value.norm() <= 1e-6) {
+        throw std::invalid_argument(message);
+    }
+    return Eigen::Vector3d(value.normalized());
+}
+
+inline Eigen::Vector3d parseVec3(const char* text) {
+    std::istringstream stream(text != nullptr ? text : "0 0 0");
+    Eigen::Vector3d value = Eigen::Vector3d::Zero();
+    stream >> value.x() >> value.y() >> value.z();
+    return value;
 }
 
 inline void require(bool condition, const std::string& message) {

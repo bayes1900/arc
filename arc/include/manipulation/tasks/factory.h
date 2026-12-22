@@ -106,7 +106,7 @@ private:
         place.liftHeight = grasp.liftHeight;
         place.gripper = params.gripper.closed;
         profile.skills.push_back(std::make_unique<PlaceSkill>(place));
-        const Vec3d graspAxis = normalizedAxis_(grasp.approachAxisInTarget, "task approach axis must be non-zero");
+        const Vec3d graspAxis = misc::normalizedVector(grasp.approachAxisInTarget, "task approach axis must be non-zero");
         RetreatSkillParams retreat;
         retreat.startLocalOffset = Vec3d::Zero();
         retreat.endLocalOffset = -graspAxis * grasp.approachOffset;
@@ -127,19 +127,13 @@ private:
         const ContactConfig& contactParams = tool.contact;
         profile.skills.push_back(std::make_unique<ReachSkill>(
             makeReach_(params, Vec3d::Zero(), params.gripper.open)));
-        const Vec3d approachAxis = normalizedAxis_(tool.approachAxisInTarget, "task approach axis must be non-zero");
+        const Vec3d approachAxis = misc::normalizedVector(tool.approachAxisInTarget, "task approach axis must be non-zero");
         profile.skills.push_back(std::make_unique<ContactSkill>(makeContact_(
             params, -approachAxis * tool.reachOffset, approachAxis * contactParams.depth,
             contactParams.duration, contactParams.timeout, params.gripper.closed)));
         profile.skills.push_back(std::make_unique<RetreatSkill>(makeToolRetreat_(
             params, approachAxis * contactParams.depth, -approachAxis * tool.retreatDistance)));
         return profile;
-    }
-    static Vec3d normalizedAxis_(const Vec3d& axis, const char* message) {
-        if (!axis.allFinite() || axis.norm() <= 1e-6) {
-            throw std::invalid_argument(message);
-        }
-        return Vec3d(axis.normalized());
     }
     static ReachSkillParams makeReach_(const TasksConfig& params, const Vec3d& endOffset, double gripper) {
         const ToolTaskConfig& tool = params.tool;
@@ -187,7 +181,7 @@ private:
         profile.goal = toolGoalSpec_(params.tool);
         const ToolTaskConfig& tool = params.tool;
         const ContactConfig& contactParams = tool.contact;
-        const Vec3d approachAxis = normalizedAxis_(tool.approachAxisInTarget,
+        const Vec3d approachAxis = misc::normalizedVector(tool.approachAxisInTarget,
             "task approach axis must be non-zero");
         profile.skills.push_back(std::make_unique<ReachSkill>(
             makeReach_(params, startOffset, params.gripper.closed)));
@@ -195,7 +189,7 @@ private:
             startOffset - approachAxis * tool.reachOffset, startOffset,
             contactParams.duration, contactParams.timeout, params.gripper.closed)));
         const Vec3d endOffset = startOffset
-            + distance * normalizedAxis_(direction, "task direction must be non-zero");
+            + distance * misc::normalizedVector(direction, "task direction must be non-zero");
         profile.skills.push_back(std::make_unique<ContactSkill>(makeContact_(
             params, startOffset, endOffset, duration, timeout, params.gripper.closed)));
         profile.skills.push_back(std::make_unique<RetreatSkill>(makeToolRetreat_(

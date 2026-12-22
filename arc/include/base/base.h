@@ -31,6 +31,8 @@
 #include <mutex>
 #include <atomic>
 #include <type_traits>
+#include <pthread.h>
+#include <unistd.h>
 #include <Eigen/Eigen>
 #include <base/misc.h>
 

@@ -1,8 +1,6 @@
 #pragma once
 
-#include <base/iarc.h>
-#include <pthread.h>
-#include <unistd.h>
+#include <base/base.h>
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic push

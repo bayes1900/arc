@@ -1,6 +1,6 @@
 #pragma once
 
-#include <base/iarc.h>
+#include <base/base.h>
 #include <yaml-cpp/yaml.h>
 
 namespace arc {

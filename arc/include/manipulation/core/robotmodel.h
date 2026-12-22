@@ -618,12 +618,6 @@ private:
         }
         return q;
     }
-    static Vec3d parseVec3(const char* text) {
-        std::istringstream stream(text != nullptr ? text : "0 0 0");
-        Vec3d value = Vec3d::Zero();
-        stream >> value.x() >> value.y() >> value.z();
-        return value;
-    }
     void loadRotors_(const std::string& path) {
         tinyxml2::XMLDocument document;
         if (document.LoadFile(path.c_str()) != tinyxml2::XML_SUCCESS) {
@@ -648,7 +642,7 @@ private:
             }
             rotor.position = urdfPoseToEigen(urdfLink->parent_joint->parent_to_joint_origin_transform).translation();
             const char* axis = node->Attribute("axis");
-            rotor.axis = parseVec3(axis);
+            rotor.axis = misc::parseVec3(axis);
             if (!rotor.axis.allFinite() || rotor.axis.norm() < 1e-9) {
                 throw std::runtime_error("robot URDF rotor axis invalid: " + rotor.name);
             }

@@ -199,7 +199,7 @@ private:
         for (int i = 0; i < 4; ++ i) {
             commandRotor[i] = std::clamp(uCommand[i], 0.0, rotorMaxThrust_(i));
         }
-        const Eigen::Quaterniond orientation = MpcCommon::normalizedQuaternion(state.orientation);
+        const Eigen::Quaterniond orientation = misc::normalizedQuaternion(state.orientation);
         lastSolveOrientation_ = orientation;
         hasSolveOrientation_ = true;
         const Vec6d wrench = robotModel_.rotorWrench(commandRotor, com_);

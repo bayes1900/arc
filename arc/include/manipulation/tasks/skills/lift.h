@@ -40,7 +40,7 @@ public:
 private:
     SkillOutput outputAt_(double elapsed) const {
         return runningOutput_(TaskState::LIFT, params_.gripper, true, false, "lift",
-            Vec3d(0.0, 0.0, params_.liftHeight * smoothStep_(elapsed, params_.duration)),
+            Vec3d(0.0, 0.0, params_.liftHeight * misc::smoothStep(elapsed, params_.duration)),
             TargetLatchMode::HOLD);
     }
 

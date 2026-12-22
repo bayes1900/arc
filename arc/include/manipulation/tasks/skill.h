@@ -44,13 +44,6 @@ struct Skill {
     virtual SkillOutput tick(const SkillInput& input) = 0;
 
 protected:
-    static double smoothStep_(double elapsed, double duration) {
-        if (duration <= 1e-6) {
-            return 1.0;
-        }
-        const double fraction = std::clamp(elapsed / duration, 0.0, 1.0);
-        return fraction * fraction * (3.0 - 2.0 * fraction);
-    }
     static bool normalizedOrientation_(const Pose& pose, Eigen::Quaterniond& orientation) {
         orientation = pose.orientation;
         if (!orientation.coeffs().allFinite() || orientation.squaredNorm() < 1e-6) {

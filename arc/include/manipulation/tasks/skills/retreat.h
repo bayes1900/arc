@@ -67,7 +67,7 @@ private:
     Vec3d offsetAt_(double elapsed) const {
         const Vec3d localOffset = params_.startLocalOffset
             + (params_.endLocalOffset - params_.startLocalOffset)
-                * smoothStep_(elapsed, params_.duration);
+                * misc::smoothStep(elapsed, params_.duration);
         return lastOrientation_ * localOffset;
     }
 

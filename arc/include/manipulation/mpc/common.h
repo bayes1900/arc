@@ -14,25 +14,6 @@ public:
     static constexpr double DISTURBANCE_FORCE_LIMIT = 100.0;
     static constexpr double DISTURBANCE_TORQUE_LIMIT = 20.0;
 
-    static double filterAlpha(double gain, double controlDt, double dt) {
-        if (gain <= 0.0 || gain >= 1.0) {
-            return 1.0;
-        }
-        const double timeConstant = -controlDt / std::log(1.0 - gain);
-        return 1.0 - std::exp(-dt / timeConstant);
-    }
-    static Eigen::Quaterniond normalizedQuaternion(const Eigen::Quaterniond& input) {
-        const double norm = input.norm();
-        if (!(norm > 1e-4) || !std::isfinite(norm)) {
-            return Eigen::Quaterniond::Identity();
-        }
-        Eigen::Quaterniond result = input;
-        result.coeffs() /= norm;
-        if (result.w() < 0.0) {
-            result.coeffs() *= -1.0;
-        }
-        return result;
-    }
     template <typename ReadStep>
     static void fillTiming(
         int stages,
@@ -73,7 +54,7 @@ public:
                 state[mpc_layout::STATE_POS + 1],
                 state[mpc_layout::STATE_POS + 2]
             );
-            orientations_[stage] = MpcCommon::normalizedQuaternion(Eigen::Quaterniond(
+            orientations_[stage] = misc::normalizedQuaternion(Eigen::Quaterniond(
                 state[mpc_layout::STATE_QUAT],
                 state[mpc_layout::STATE_QUAT + 1],
                 state[mpc_layout::STATE_QUAT + 2],
@@ -295,7 +276,7 @@ protected:
     }
     std::array<double, Api::NX> makeCommonState_(const UamState& state) {
         std::array<double, Api::NX> x{};
-        Eigen::Quaterniond orientation = MpcCommon::normalizedQuaternion(state.orientation);
+        Eigen::Quaterniond orientation = misc::normalizedQuaternion(state.orientation);
         if (hasPreviousOrientation_ && orientation.dot(previousOrientation_) < 0.0) {
             orientation.coeffs() *= -1.0;
         }
@@ -323,8 +304,8 @@ protected:
     }
     std::array<double, Api::NP> makeParams_(const MpcReference& reference) const {
         std::array<double, Api::NP> params{};
-        const Eigen::Quaterniond eeOrientation = MpcCommon::normalizedQuaternion(reference.eePose.orientation);
-        const Eigen::Quaterniond baseOrientation = MpcCommon::normalizedQuaternion(reference.baseOrientation);
+        const Eigen::Quaterniond eeOrientation = misc::normalizedQuaternion(reference.eePose.orientation);
+        const Eigen::Quaterniond baseOrientation = misc::normalizedQuaternion(reference.baseOrientation);
         const Vec3d basePosRef = reference.basePosition + baseOrientation * com_;
         const Vec3d baseVelRef = reference.baseVelocity
             + baseOrientation * reference.baseAngularVelocity.cross(com_);
@@ -385,7 +366,7 @@ protected:
         if (!hasLastCommand_) {
             return;
         }
-        const double alpha = MpcCommon::filterAlpha(
+        const double alpha = misc::filterAlpha(
             config_.mpc.outputFilterGain, controlDt_, dt);
         for (size_t i = 0; i < Count; ++ i) {
             control[i] = alpha * control[i] + (1.0 - alpha) * uPrev_[i];

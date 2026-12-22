@@ -73,7 +73,7 @@ public:
         if (params_.measurementVelocityGain > 0.0 && measurement.linearVelocity.norm() <= params_.maxLinearVelocity) {
             velocityNew += params_.measurementVelocityGain * (measurement.linearVelocity - velocityNew);
         }
-        velocityNew = clampVelocity_(velocityNew, params_.maxLinearVelocity);
+        misc::clampNorm(velocityNew, params_.maxLinearVelocity);
         const Eigen::Quaterniond orientationOld(predicted.pose.linear());
         const Eigen::Quaterniond orientationMeasurement(measurement.pose.linear());
         Eigen::Quaterniond orientationNew = orientationOld.slerp(params_.orientationGain, orientationMeasurement);
@@ -83,7 +83,7 @@ public:
         if (params_.measurementVelocityGain > 0.0 && measurement.angularVelocity.norm() <= params_.maxAngularVelocity) {
             angularVelocityNew += params_.measurementVelocityGain * (measurement.angularVelocity - angularVelocityNew);
         }
-        angularVelocityNew = clampVelocity_(angularVelocityNew, params_.maxAngularVelocity);
+        misc::clampNorm(angularVelocityNew, params_.maxAngularVelocity);
         filtered_.stamp = measurement.stamp;
         filtered_.pose.translation() = positionNew;
         filtered_.pose.linear() = orientationNew.toRotationMatrix();
@@ -115,12 +115,6 @@ public:
     }
 
 private:
-    static Vec3d clampVelocity_(const Vec3d& velocity, double limit) {
-        if (velocity.norm() > limit) {
-            return limit * velocity.normalized();
-        }
-        return velocity;
-    }
     bool markLost_() {
         ++ lostFrames_;
         if (lostFrames_ >= params_.maxLostFrames) {
@@ -138,8 +132,8 @@ private:
             filtered_.linearVelocity.setZero();
             filtered_.angularVelocity.setZero();
         } else {
-            filtered_.linearVelocity = clampVelocity_(filtered_.linearVelocity, params_.maxLinearVelocity);
-            filtered_.angularVelocity = clampVelocity_(filtered_.angularVelocity, params_.maxAngularVelocity);
+            misc::clampNorm(filtered_.linearVelocity, params_.maxLinearVelocity);
+            misc::clampNorm(filtered_.angularVelocity, params_.maxAngularVelocity);
         }
         lostFrames_ = 0;
         return true;

@@ -29,7 +29,7 @@ public:
     SkillOutput tick(const SkillInput& input) override {
         SkillOutput output = baseOutput_();
         const double elapsed = input.now - startTime_;
-        output.eeOffset.z() = params_.liftHeight * (1.0 - smoothStep_(elapsed, params_.duration));
+        output.eeOffset.z() = params_.liftHeight * (1.0 - misc::smoothStep(elapsed, params_.duration));
         if (elapsed >= params_.duration) {
             output.eeOffset.setZero();
             output = doneOutput_(output, "place done");

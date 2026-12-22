@@ -1,9 +1,27 @@
 #pragma once
 
-#include <base/iarc.h>
-#include <manipulation/config/wrench.h>
+#include <base/yaml.h>
 
 namespace arc {
+
+struct IirFilterConfig {
+    Vec3d num{1.0, 0.0, 0.0};
+    Vec3d den{1.0, 0.0, 0.0};
+    double gain{1.0};
+
+    void readYaml(const YamlReader& section) {
+        section.readVec3("num", num);
+        section.readVec3("den", den);
+        section.read("gain", gain);
+        section.rejectUnknown();
+    }
+    void validate(const std::string& prefix) const {
+        misc::requireVec3(num, prefix + ".num");
+        misc::requireVec3(den, prefix + ".den");
+        misc::requireFinite(gain, prefix + ".gain");
+        misc::require(std::abs(den[0]) > 1e-12, prefix + ".den[0] must be non-zero");
+    }
+};
 
 class BiquadIIR {
 public:

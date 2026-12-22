@@ -1,5 +1,6 @@
 #pragma once
 
+#include <base/filter.h>
 #include <base/iarc.h>
 #include <base/yaml.h>
 
@@ -84,25 +85,6 @@ struct WrenchMheConfig {
         misc::require(measurementJointVelocityStd > 0.0, "wrench.mhe.measurement_joint_velocity_std must be > 0");
         misc::require(arrivalVarianceMin > 0.0, "wrench.mhe.arrival_variance_min must be > 0");
         misc::require(arrivalVarianceMax > arrivalVarianceMin, "wrench.mhe.arrival_variance_max must exceed min");
-    }
-};
-
-struct IirFilterConfig {
-    Vec3d num{1.0, 0.0, 0.0};
-    Vec3d den{1.0, 0.0, 0.0};
-    double gain{1.0};
-
-    void readYaml(const YamlReader& section) {
-        section.readVec3("num", num);
-        section.readVec3("den", den);
-        section.read("gain", gain);
-        section.rejectUnknown();
-    }
-    void validate(const std::string& prefix) const {
-        misc::requireVec3(num, prefix + ".num");
-        misc::requireVec3(den, prefix + ".den");
-        misc::requireFinite(gain, prefix + ".gain");
-        misc::require(std::abs(den[0]) > 1e-12, prefix + ".den[0] must be non-zero");
     }
 };
 
