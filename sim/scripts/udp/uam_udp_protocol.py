@@ -30,6 +30,7 @@ def encodeState(
     objectPose=None,
     seq=0,
     disturbanceTruth=None,
+    esc=None,
 ):
     state = {
         "type": "state",
@@ -55,6 +56,15 @@ def encodeState(
         state["disturbance_truth"] = {
             "force_world": [float(v) for v in disturbanceTruth["force_world"]],
             "torque_body": [float(v) for v in disturbanceTruth["torque_body"]],
+        }
+    if esc is not None:
+        state["esc"] = {
+            "stamp": float(esc.get("stamp", stamp)),
+            "seq": int(esc.get("seq", seq)),
+            "thrust": [float(v) for v in esc.get("thrust", [0.0] * 4)],
+            "motor_norm": [float(v) for v in esc.get("motor_norm", [0.0] * 4)],
+            "rpm": [float(v) for v in esc.get("rpm", [0.0] * 4)],
+            "valid": bool(esc.get("valid", True)),
         }
     return json.dumps(state).encode("utf-8")
 
@@ -181,6 +191,7 @@ class UdpStateSender:
         objectPose=None,
         seq=0,
         disturbanceTruth=None,
+        esc=None,
     ):
         self.socket.sendto(
             encodeState(
@@ -195,6 +206,7 @@ class UdpStateSender:
                 objectPose,
                 seq,
                 disturbanceTruth,
+                esc,
             ),
             self.address,
         )

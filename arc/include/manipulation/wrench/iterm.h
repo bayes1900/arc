@@ -18,6 +18,20 @@ public:
         forceWorld_.setZero();
         torqueBody_.setZero();
     }
+    void changeITerm(const Vec3d& forceOffset, const Vec3d& torqueOffset) {
+        for (int axis = 0; axis < 3; ++ axis) {
+            if (config_.forceGain[axis] > MIN_GAIN) {
+                integralForce_[axis] += forceOffset[axis] / config_.forceGain[axis];
+            }
+            if (config_.torqueGain[axis] > MIN_GAIN) {
+                integralTorque_[axis] += torqueOffset[axis] / config_.torqueGain[axis];
+            }
+        }
+    }
+    void setGains(const Vec3d& forceGain, const Vec3d& torqueGain) {
+        config_.forceGain = forceGain;
+        config_.torqueGain = torqueGain;
+    }
     void update(
         const Vec3d& targetPosition,
         const Eigen::Quaterniond& targetOrientation,
@@ -25,11 +39,7 @@ public:
         const Eigen::Quaterniond& orientation,
         double dt
     ) {
-        if (!config_.enabled) {
-            return;
-        }
-        if (!targetPosition.allFinite() || !position.allFinite()
-            || !targetOrientation.coeffs().allFinite() || !orientation.coeffs().allFinite()) {
+        if (!targetPosition.allFinite() || !position.allFinite() || !targetOrientation.coeffs().allFinite() || !orientation.coeffs().allFinite()) {
             reset();
             return;
         }
@@ -50,6 +60,7 @@ public:
     }
 
 private:
+    static constexpr double MIN_GAIN = 0.001;
     static void updateAxis_(
         const Vec3d& error,
         double dt,
@@ -61,15 +72,12 @@ private:
     ) {
         for (int axis = 0; axis < 3; ++ axis) {
             const double gain = gains[axis];
-            if (!(gain > 0.0)) {
-                integral[axis] = 0.0;
-                output[axis] = 0.0;
-                continue;
-            }
             integral[axis] += 0.5 * dt * (error[axis] + lastError[axis]);
-            const double bound = limits[axis];
-            const double clipped = std::clamp(gain * integral[axis], -bound, bound);
-            integral[axis] = clipped / gain;
+            const double unclamped = gain * integral[axis];
+            const double clipped = std::clamp(unclamped, -limits[axis], limits[axis]);
+            if (gain > MIN_GAIN) {
+                integral[axis] = clipped / gain;
+            }
             output[axis] = clipped;
             lastError[axis] = error[axis];
         }

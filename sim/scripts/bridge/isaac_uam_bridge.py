@@ -15,7 +15,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState, PointCloud2, PointField
 import tf2_ros
 
-from arcmsgs.msg import ActuatorWrench, TaskStatus, UamCommand
+from arcmsgs.msg import ActuatorWrench, EscTelemetry, TaskStatus, UamCommand
 from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -94,6 +94,7 @@ class IsaacUamBridge(Node):
         self.clockPub = self.create_publisher(Clock, "/clock", 10)
         self.lidarPub = self.create_publisher(PointCloud2, "sensor/lidar_1", 10)
         self.imuPub = self.create_publisher(Imu, "sensor/imu_1", 200)
+        self.escPub = self.create_publisher(EscTelemetry, "sensor/esc_telem", 50)
         self.detectionPub = self.create_publisher(
             Detection3DArray, "/tracking/output", 10)
         self.taskStatusPub = self.create_publisher(
@@ -353,6 +354,20 @@ class IsaacUamBridge(Node):
         joints.position = [float(v) for v in state["joint_position"]]
         joints.velocity = [float(v) for v in state["joint_velocity"]]
         self.jointPub.publish(joints)
+
+        escState = state.get("esc")
+        if escState is not None:
+            esc = EscTelemetry()
+            esc.header.stamp = stamp
+            esc.header.frame_id = self.baseFrame
+            thrust = [float(v) for v in escState.get("thrust", [0.0] * 4)]
+            motorNorm = [float(v) for v in escState.get("motor_norm", [0.0] * 4)]
+            rpm = [float(v) for v in escState.get("rpm", [0.0] * 4)]
+            esc.thrust = (thrust + [0.0] * 4)[:4]
+            esc.motor_norm = (motorNorm + [0.0] * 4)[:4]
+            esc.rpm = (rpm + [0.0] * 4)[:4]
+            esc.valid = bool(escState.get("valid", True))
+            self.escPub.publish(esc)
 
         disturbanceTruth = state.get("disturbance_truth")
         if disturbanceTruth is not None:

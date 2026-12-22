@@ -284,23 +284,20 @@ private:
     bool solveSequence_(const UamState& state, double dt, MpcReferenceSequence& sequence, double gripper, WrenchCommand& command) {
         const WholeBodyKinematics body = model_.wholeBodyKinematics(state.jointPosition, payloadMass_);
         const WrenchIntegralTerm itermBackup = iterm_;
-        if (config_.mpc.iterm.enabled) {
-            Vec3d targetPosition;
-            Eigen::Quaterniond targetOrientation;
-            double elapsed = dt;
-            bool validElapsed = !hasLastMpcSolve_;
-            if (hasLastMpcSolve_ && state.stamp > lastMpcSolveStamp_) {
-                const double measured = state.stamp - lastMpcSolveStamp_;
-                if (measured <= mpc_.nodeTimes()[kMpcHorizon]) {
-                    elapsed = measured;
-                    validElapsed = true;
-                }
+        Vec3d targetPosition;
+        Eigen::Quaterniond targetOrientation;
+        double elapsed = dt;
+        bool validElapsed = !hasLastMpcSolve_;
+        if (hasLastMpcSolve_ && state.stamp > lastMpcSolveStamp_) {
+            const double measured = state.stamp - lastMpcSolveStamp_;
+            if (measured <= mpc_.nodeTimes()[kMpcHorizon]) {
+                elapsed = measured;
+                validElapsed = true;
             }
-            if (validElapsed
-                && mpc_.samplePredictedComPose(elapsed, targetPosition, targetOrientation)) {
-                const Vec3d currentPosition = state.position + state.orientation * body.parameters.com;
-                iterm_.update(targetPosition, targetOrientation, currentPosition, state.orientation, dt);
-            }
+        }
+        if (validElapsed && mpc_.samplePredictedComPose(elapsed, targetPosition, targetOrientation)) {
+            const Vec3d currentPosition = state.position + state.orientation * body.parameters.com;
+            iterm_.update(targetPosition, targetOrientation, currentPosition, state.orientation, dt);
         }
         prepareMpc_(state, dt, body);
         const bool solved = mpc_.solve(state, sequence, command);

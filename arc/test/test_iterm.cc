@@ -7,7 +7,6 @@ namespace {
 
 arc::MpcIntegralConfig enabledConfig() {
     arc::MpcIntegralConfig config;
-    config.enabled = true;
     config.forceGain = arc::Vec3d::Constant(2.0);
     config.torqueGain = arc::Vec3d::Constant(1.0);
     config.forceLimit = arc::Vec3d::Constant(100.0);
@@ -15,9 +14,10 @@ arc::MpcIntegralConfig enabledConfig() {
     return config;
 }
 
-TEST(WrenchIntegralTermTest, DisabledProducesZeroOutput) {
+TEST(WrenchIntegralTermTest, ZeroGainProducesZeroOutput) {
     arc::MpcIntegralConfig config = enabledConfig();
-    config.enabled = false;
+    config.forceGain = arc::Vec3d::Zero();
+    config.torqueGain = arc::Vec3d::Zero();
     arc::WrenchIntegralTerm iterm(config);
     iterm.update(arc::Vec3d::Zero(), Eigen::Quaterniond::Identity(),
         arc::Vec3d(1.0, -2.0, 0.5), Eigen::Quaterniond(Eigen::AngleAxisd(0.2, arc::Vec3d::UnitZ())), 0.01);
@@ -95,6 +95,15 @@ TEST(WrenchIntegralTermTest, ResetClearsIntegralAndLastError) {
     iterm.update(arc::Vec3d::Zero(), Eigen::Quaterniond::Identity(),
         arc::Vec3d::Zero(), Eigen::Quaterniond::Identity(), 0.1);
     EXPECT_TRUE(iterm.forceWorld().isApprox(arc::Vec3d::Zero(), 1e-12));
+}
+
+TEST(WrenchIntegralTermTest, ChangeITermAddsOffsetToIntegral) {
+    arc::MpcIntegralConfig config = enabledConfig();
+    arc::WrenchIntegralTerm iterm(config);
+    iterm.changeITerm(arc::Vec3d(1.0, 0.0, 0.0), arc::Vec3d(0.5, 0.0, 0.0));
+    iterm.update(arc::Vec3d::Zero(), Eigen::Quaterniond::Identity(), arc::Vec3d::Zero(), Eigen::Quaterniond::Identity(), 0.01);
+    EXPECT_NEAR(iterm.forceWorld().x(), 1.0, 1e-12);
+    EXPECT_NEAR(iterm.torqueBody().x(), 0.5, 1e-12);
 }
 
 TEST(WrenchIntegralTermTest, SkipsNonFiniteInput) {

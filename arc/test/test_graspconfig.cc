@@ -147,7 +147,6 @@ TEST(ManipulationConfigTest, IntegralConfigReadsLegacyAndPerAxisKeys) {
     const arc::ManipulationConfig config = arc::ManipulationConfig::loadText(withRobotDescription(
         "mpc:\n"
         "  iterm:\n"
-        "    enabled: true\n"
         "    force_gain: 1.5\n"
         "    torque_gain: 0.5\n"
         "    force_limit: 4.0\n"
@@ -155,7 +154,6 @@ TEST(ManipulationConfigTest, IntegralConfigReadsLegacyAndPerAxisKeys) {
         "    i_gain_x: 2.0\n"
         "    i_gain_z: 3.0\n"
         "    limit_my: 0.4\n"));
-    EXPECT_TRUE(config.mpc.iterm.enabled);
     EXPECT_DOUBLE_EQ(config.mpc.iterm.forceGain.x(), 2.0);
     EXPECT_DOUBLE_EQ(config.mpc.iterm.forceGain.y(), 1.5);
     EXPECT_DOUBLE_EQ(config.mpc.iterm.forceGain.z(), 3.0);
@@ -170,6 +168,59 @@ TEST(ManipulationConfigTest, IntegralConfigReadsLegacyAndPerAxisKeys) {
     EXPECT_DOUBLE_EQ(config.mpc.iterm.torqueLimit.z(), 0.8);
     EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription(
         "mpc:\n  iterm:\n    limit_mz: -1.0\n")), std::runtime_error);
+}
+
+TEST(ManipulationConfigTest, ReadsWrenchFiltersCalibrationAndActuatorConfig) {
+    const arc::ManipulationConfig config = arc::ManipulationConfig::loadText(withRobotDescription(
+        "wrench:\n"
+        "  filters:\n"
+        "    sensor_general:\n"
+        "      num: [1, 2, 1]\n"
+        "      den: [1, -0.5, 0.2]\n"
+        "      gain: 0.1\n"
+        "    omega_dot:\n"
+        "      num: [1, 0, 0]\n"
+        "      den: [1, 0, 0]\n"
+        "      gain: 1.0\n"
+        "    wrench:\n"
+        "      num: [1, 2, 1]\n"
+        "      den: [1, -0.8, 0.3]\n"
+        "      gain: 0.05\n"
+        "  calibration:\n"
+        "    duration: 2.5\n"
+        "    ext_force_thresh_calib: [4, 5, 6]\n"
+        "    ext_torque_thresh_calib: [0.4, 0.5, 0.6]\n"
+        "    lin_vel_thresh_calib: [0.1, 0.2, 0.3]\n"
+        "    ang_vel_thresh_calib: [0.2, 0.3, 0.4]\n"
+        "    lin_vel_thresh_stop: [0.5, 0.6, 0.7]\n"
+        "    ang_vel_thresh_stop: [0.6, 0.7, 0.8]\n"
+        "  gate:\n"
+        "    force_threshold: 0.7\n"
+        "    torque_threshold: 0.2\n"
+        "    force_steepness: 8.0\n"
+        "    torque_steepness: 9.0\n"
+        "  limits:\n"
+        "    force: [10, 11, 12]\n"
+        "    torque: [1, 2, 3]\n"
+        "  actuator:\n"
+        "    thrust_type: 1\n"
+        "    time_constant: 0.03\n"
+        "    esc_timeout: 0.06\n"));
+    EXPECT_DOUBLE_EQ(config.wrench.sensorGeneral.den[1], -0.5);
+    EXPECT_DOUBLE_EQ(config.wrench.omegaDot.gain, 1.0);
+    EXPECT_DOUBLE_EQ(config.wrench.wrenchFilter.gain, 0.05);
+    EXPECT_DOUBLE_EQ(config.wrench.calibDuration, 2.5);
+    EXPECT_EQ(config.wrench.extTorqueThreshCalib.z(), 0.6);
+    EXPECT_EQ(config.wrench.linVelThreshStop.x(), 0.5);
+    EXPECT_DOUBLE_EQ(config.wrench.forceThreshold, 0.7);
+    EXPECT_EQ(config.wrench.extTorqueLimit.y(), 2.0);
+    EXPECT_EQ(config.wrench.actuator.thrustType, 1);
+    EXPECT_DOUBLE_EQ(config.wrench.actuator.timeConstant, 0.03);
+    EXPECT_DOUBLE_EQ(config.wrench.actuator.escTimeout, 0.06);
+    EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription(
+        "wrench:\n  actuator:\n    thrust_type: 2\n")), std::runtime_error);
+    EXPECT_THROW(arc::ManipulationConfig::loadText(withRobotDescription(
+        "wrench:\n  filters:\n    sensor_general:\n      den: [0, 0, 0]\n")), std::runtime_error);
 }
 
 TEST(ManipulationConfigTest, RejectsUnknownKeysAndInvalidValues) {

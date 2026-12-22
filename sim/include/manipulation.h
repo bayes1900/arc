@@ -17,6 +17,7 @@
 #include <manipulation/wrench/mhe.h>
 #endif
 
+#include <arcmsgs/msg/esc_telemetry.hpp>
 #include <arcmsgs/msg/grasp_command.hpp>
 #include <arcmsgs/msg/grasp_state.hpp>
 #include <arcmsgs/msg/lio_status.hpp>
@@ -60,6 +61,7 @@ private:
             config_.run.lioStatusTopic = lioStatusTopicOverride;
         }
         config_.validate();
+        escThrustFilter_.configure(config_.wrench.sensorGeneral);
         RCLCPP_INFO(node_->get_logger(), "manipulation config file=%s\n%s",
             configFile.c_str(), config_.summary().c_str());
 
@@ -120,6 +122,9 @@ private:
         imuSub_ = node_->create_subscription<sensor_msgs::msg::Imu>(
             imuTopic, 200,
             [this](const sensor_msgs::msg::Imu::SharedPtr msg) { onImu_(msg); });
+        escSub_ = node_->create_subscription<arcmsgs::msg::EscTelemetry>(
+            "sensor/esc_telem", 50,
+            [this](const arcmsgs::msg::EscTelemetry::SharedPtr msg) { onEsc_(msg); });
         targetSub_ = node_->create_subscription<arcmsgs::msg::TargetPose>(
             "perception/object_pose", 10,
             [this](const arcmsgs::msg::TargetPose::SharedPtr msg) { onTarget_(msg); });
@@ -158,13 +163,32 @@ private:
         const auto& angular = msg->angular_velocity;
         const Vec3d specificForce(linear.x, linear.y, linear.z);
         const Vec3d angularVelocity(angular.x, angular.y, angular.z);
-        if (!specificForce.allFinite() || !angularVelocity.allFinite()) {
+        WrenchImuSample raw;
+        raw.stamp = stampOrNow_(msg->header.stamp);
+        raw.specificForceBody = specificForce;
+        raw.angularVelocityBody = angularVelocity;
+        raw.valid = true;
+        WrenchImuSample processed;
+        if (!imuPreprocessor_.update(raw, processed)) {
             return;
         }
-        imuSpecificForceBody_ = specificForce;
-        imuAngularVelocityBody_ = angularVelocity;
+        latestImuSample_ = processed;
         lastImuStamp_ = node_->now().seconds();
         hasImu_ = true;
+    }
+    void onEsc_(const arcmsgs::msg::EscTelemetry::SharedPtr msg) {
+        std::array<double, 4> thrusts{{0.0, 0.0, 0.0, 0.0}};
+        for (size_t i = 0; i < thrusts.size(); ++ i) {
+            const double value = msg->thrust[i];
+            if (!std::isfinite(value) || value < 0.0) {
+                return;
+            }
+            thrusts[i] = value;
+        }
+        escThrusts_ = thrusts;
+        escStamp_ = stampOrNow_(msg->header.stamp);
+        lastEscReceipt_ = node_->now().seconds();
+        hasEsc_ = msg->valid;
     }
     void onOdom_(const nav_msgs::msg::Odometry::SharedPtr msg) {
         const auto& pose = msg->pose.pose;
@@ -409,8 +433,16 @@ private:
     }
     void resetRuntimeState_() {
         wrenchEstimator_->reset();
+        imuPreprocessor_.reset();
+        latestImuSample_ = WrenchImuSample();
         hasImu_ = false;
         lastImuStamp_ = -1.0;
+        hasEsc_ = false;
+        escFilterActive_ = false;
+        escThrustFilter_.reset();
+        lastEscReceipt_ = -1.0;
+        escStamp_ = 0.0;
+        escThrusts_.fill(0.0);
 #ifdef ARC_HAVE_WRENCH_MHE
         if (mheEstimator_) {
             mheEstimator_->reset();
@@ -459,13 +491,31 @@ private:
         const Vec3d armTorque = controller_->armReactionTorque(state_);
         WrenchImuSample imuSample;
         if (hasImu_ && now - lastImuStamp_ <= config_.wrench.imuTimeout) {
+            imuSample = latestImuSample_;
             imuSample.valid = true;
-            imuSample.specificForceBody = imuSpecificForceBody_;
-            imuSample.angularVelocityBody = imuAngularVelocityBody_;
+        }
+        WrenchActuatorSample actuatorSample;
+        if (hasEsc_ && now - lastEscReceipt_ <= config_.wrench.actuator.escTimeout) {
+            if (!escFilterActive_) {
+                escThrustFilter_.reset();
+                escFilterActive_ = true;
+            }
+            const std::array<double, 4> filteredThrusts = escThrustFilter_.filter(escThrusts_);
+            Vec4d thrusts;
+            for (int i = 0; i < 4; ++ i) {
+                thrusts[i] = filteredThrusts[static_cast<size_t>(i)];
+            }
+            const Vec6d wrench = controller_->robotModel().rotorWrench(thrusts, model.com);
+            actuatorSample.stamp = escStamp_;
+            actuatorSample.forceWorld = orientation * wrench.head<3>();
+            actuatorSample.torqueBody = wrench.tail<3>();
+            actuatorSample.valid = true;
+        } else {
+            escFilterActive_ = false;
         }
         const WrenchEstimate estimate = wrenchEstimator_->update(
             estimatorState, estimatorCommand, measuredDt, allowCalibration, armTorque,
-            imuSample);
+            imuSample, actuatorSample);
         const int wrenchState = wrenchEstimator_->running() ? 2 : (wrenchEstimator_->calibrating() ? 1 : 0);
         if (wrenchState != lastWrenchState_) {
             const char* stateName = wrenchState == 2 ? "running" : (wrenchState == 1 ? "calibrating" : "stopped");
@@ -491,11 +541,11 @@ private:
             return;
         }
         WrenchMeasurement measurement;
-        measurement.forceWorld = wrenchEstimator_->rawForce();
+        measurement.forceWorld = wrenchEstimator_->measurementForceWorld();
         measurement.angularVelocity = state_.angularVelocity;
         measurement.jointPosition = state_.jointPosition;
         measurement.jointVelocity = state_.jointVelocity;
-        measurement.valid = hasOdom_ && hasJoint_ && wrenchEstimator_->rawValid();
+        measurement.valid = hasOdom_ && hasJoint_ && wrenchEstimator_->measurementValid();
         Vec4d jointAcceleration = Vec4d::Zero();
         Vec3d actuatorTorque = Vec3d::Zero();
         if (hasLastWrenchCommand_) {
@@ -753,6 +803,7 @@ private:
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odomSub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointSub_;
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imuSub_;
+    rclcpp::Subscription<arcmsgs::msg::EscTelemetry>::SharedPtr escSub_;
     rclcpp::Subscription<arcmsgs::msg::TargetPose>::SharedPtr targetSub_;
     double lastWarmUpTime_{-1.0};
     rclcpp::Subscription<arcmsgs::msg::GraspCommand>::SharedPtr commandSub_;
@@ -795,10 +846,16 @@ private:
     bool emergencyStop_{false};
     double lastOdomReceipt_{0.0};
     double lastJointStamp_{0.0};
-    Vec3d imuSpecificForceBody_{Vec3d::Zero()};
-    Vec3d imuAngularVelocityBody_{Vec3d::Zero()};
+    ImuWrenchPreprocessor imuPreprocessor_;
+    WrenchImuSample latestImuSample_;
     double lastImuStamp_{-1.0};
     bool hasImu_{false};
+    std::array<double, 4> escThrusts_{{0.0, 0.0, 0.0, 0.0}};
+    Vec4Biquad escThrustFilter_;
+    bool escFilterActive_{false};
+    double escStamp_{0.0};
+    double lastEscReceipt_{-1.0};
+    bool hasEsc_{false};
     std::string lioStatusReason_;
     rclcpp::Subscription<arcmsgs::msg::LioStatus>::SharedPtr lioStatusSub_;
     bool lioStatusEnabled_{false};

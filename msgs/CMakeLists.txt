@@ -28,6 +28,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GraspState.msg"
   "msg/LioStatus.msg"
   "msg/ActuatorWrench.msg"
+  "msg/EscTelemetry.msg"
   "msg/WrenchEstimate.msg"
   "msg/TaskStatus.msg"
   "srv/SolveTsp.srv"

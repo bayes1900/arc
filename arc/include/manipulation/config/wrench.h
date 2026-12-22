@@ -87,24 +87,66 @@ struct WrenchMheConfig {
     }
 };
 
+struct IirFilterConfig {
+    Vec3d num{1.0, 0.0, 0.0};
+    Vec3d den{1.0, 0.0, 0.0};
+    double gain{1.0};
+
+    void readYaml(const YamlReader& section) {
+        section.readVec3("num", num);
+        section.readVec3("den", den);
+        section.read("gain", gain);
+        section.rejectUnknown();
+    }
+    void validate(const std::string& prefix) const {
+        misc::requireVec3(num, prefix + ".num");
+        misc::requireVec3(den, prefix + ".den");
+        misc::requireFinite(gain, prefix + ".gain");
+        misc::require(std::abs(den[0]) > 1e-12, prefix + ".den[0] must be non-zero");
+    }
+};
+
+struct WrenchActuatorConfig {
+    int thrustType{0};
+    double timeConstant{0.02};
+    double escTimeout{0.05};
+
+    void readYaml(const YamlReader& section) {
+        section.read("thrust_type", thrustType);
+        section.read("time_constant", timeConstant);
+        section.read("esc_timeout", escTimeout);
+        section.rejectUnknown();
+    }
+    void validate() const {
+        misc::require(thrustType == 0 || thrustType == 1, "wrench.actuator.thrust_type must be 0 or 1");
+        misc::requireFinite(timeConstant, "wrench.actuator.time_constant");
+        misc::requireFinite(escTimeout, "wrench.actuator.esc_timeout");
+        misc::require(timeConstant >= 0.0, "wrench.actuator.time_constant must be >= 0");
+        misc::require(escTimeout > 0.0, "wrench.actuator.esc_timeout must be > 0");
+    }
+};
+
 struct WrenchConfig {
     bool enabled{false};
     std::string backend{"analytic"};
     double imuTimeout{0.05};
-    double velocityFilterTau{0.04};
-    double forceFilterTau{0.08};
-    double torqueFilterTau{0.12};
-    double calibDuration{1.0};
-    double calibMaxLinearSpeed{0.05};
-    double calibMaxAngularSpeed{0.2};
-    double forceThreshold{0.3};
-    double torqueThreshold{0.03};
-    double forceSteepness{2.0};
-    double torqueSteepness{2.0};
-    double forceLimit{10.0};
-    double torqueLimit{2.0};
-    double forceRateLimit{20.0};
-    double torqueRateLimit{5.0};
+    IirFilterConfig sensorGeneral{Vec3d(1.0, 2.0, 1.0), Vec3d(1.0, -0.7478, 0.2722), 0.1311};
+    IirFilterConfig omegaDot{Vec3d(1.0, 2.0, 1.0), Vec3d(1.0, -1.1211, 0.4032), 0.0705};
+    IirFilterConfig wrenchFilter{Vec3d(1.0, 2.0, 1.0), Vec3d(1.0, -1.8227, 0.8372), 0.0036};
+    double calibDuration{3.0};
+    Vec3d extForceThreshCalib{5.0, 5.0, 5.0};
+    Vec3d extTorqueThreshCalib{0.5, 0.5, 0.5};
+    Vec3d linVelThreshCalib{0.1, 0.1, 0.1};
+    Vec3d angVelThreshCalib{0.1, 0.1, 0.1};
+    Vec3d linVelThreshStop{0.5, 0.5, 0.5};
+    Vec3d angVelThreshStop{0.5, 0.5, 0.5};
+    double forceThreshold{0.6};
+    double torqueThreshold{0.3};
+    double forceSteepness{10.0};
+    double torqueSteepness{10.0};
+    Vec3d extForceLimit{50.0, 50.0, 50.0};
+    Vec3d extTorqueLimit{5.0, 5.0, 5.0};
+    WrenchActuatorConfig actuator;
     WrenchMheConfig mhe;
 
     void readYaml(const YamlReader& section) {
@@ -112,14 +154,18 @@ struct WrenchConfig {
         section.read("backend", backend);
         section.read("imu_timeout", imuTimeout);
         const YamlReader filters = section.section("filters");
-        filters.read("velocity_tau", velocityFilterTau);
-        filters.read("force_tau", forceFilterTau);
-        filters.read("torque_tau", torqueFilterTau);
+        sensorGeneral.readYaml(filters.section("sensor_general"));
+        omegaDot.readYaml(filters.section("omega_dot"));
+        wrenchFilter.readYaml(filters.section("wrench"));
         filters.rejectUnknown();
         const YamlReader calibration = section.section("calibration");
         calibration.read("duration", calibDuration);
-        calibration.read("max_linear_speed", calibMaxLinearSpeed);
-        calibration.read("max_angular_speed", calibMaxAngularSpeed);
+        calibration.readVec3("ext_force_thresh_calib", extForceThreshCalib);
+        calibration.readVec3("ext_torque_thresh_calib", extTorqueThreshCalib);
+        calibration.readVec3("lin_vel_thresh_calib", linVelThreshCalib);
+        calibration.readVec3("ang_vel_thresh_calib", angVelThreshCalib);
+        calibration.readVec3("lin_vel_thresh_stop", linVelThreshStop);
+        calibration.readVec3("ang_vel_thresh_stop", angVelThreshStop);
         calibration.rejectUnknown();
         const YamlReader gate = section.section("gate");
         gate.read("force_threshold", forceThreshold);
@@ -128,55 +174,53 @@ struct WrenchConfig {
         gate.read("torque_steepness", torqueSteepness);
         gate.rejectUnknown();
         const YamlReader limits = section.section("limits");
-        limits.read("force", forceLimit);
-        limits.read("torque", torqueLimit);
-        limits.read("force_rate", forceRateLimit);
-        limits.read("torque_rate", torqueRateLimit);
+        limits.readVec3("force", extForceLimit);
+        limits.readVec3("torque", extTorqueLimit);
         limits.rejectUnknown();
+        actuator.readYaml(section.section("actuator"));
         mhe.readYaml(section.section("mhe"));
         section.rejectUnknown();
     }
     void validate() const {
         for (const auto& item : std::initializer_list<std::pair<double, const char*>>{
-            {imuTimeout, "wrench.imu_timeout"},
-            {velocityFilterTau, "wrench.filters.velocity_tau"},
-            {forceFilterTau, "wrench.filters.force_tau"},
-            {torqueFilterTau, "wrench.filters.torque_tau"},
-            {calibDuration, "wrench.calibration.duration"},
-            {calibMaxLinearSpeed, "wrench.calibration.max_linear_speed"},
-            {calibMaxAngularSpeed, "wrench.calibration.max_angular_speed"},
-            {forceThreshold, "wrench.gate.force_threshold"},
-            {torqueThreshold, "wrench.gate.torque_threshold"},
-            {forceSteepness, "wrench.gate.force_steepness"},
-            {torqueSteepness, "wrench.gate.torque_steepness"},
-            {forceLimit, "wrench.limits.force"}, {torqueLimit, "wrench.limits.torque"},
-            {forceRateLimit, "wrench.limits.force_rate"},
-            {torqueRateLimit, "wrench.limits.torque_rate"}}
-        ) {
+                {imuTimeout, "wrench.imu_timeout"},
+                {calibDuration, "wrench.calibration.duration"},
+                {forceThreshold, "wrench.gate.force_threshold"},
+                {torqueThreshold, "wrench.gate.torque_threshold"},
+                {forceSteepness, "wrench.gate.force_steepness"},
+                {torqueSteepness, "wrench.gate.torque_steepness"}}) {
             misc::requireFinite(item.first, item.second);
         }
         misc::require(backend == "analytic" || backend == "mhe", "wrench.backend must be analytic or mhe");
         misc::require(imuTimeout > 0.0, "wrench.imu_timeout must be > 0");
-        misc::require(velocityFilterTau >= 0.0, "wrench.filters.velocity_tau must be >= 0");
-        misc::require(forceFilterTau >= 0.0, "wrench.filters.force_tau must be >= 0");
-        misc::require(torqueFilterTau >= 0.0, "wrench.filters.torque_tau must be >= 0");
+        sensorGeneral.validate("wrench.filters.sensor_general");
+        omegaDot.validate("wrench.filters.omega_dot");
+        wrenchFilter.validate("wrench.filters.wrench");
         misc::require(calibDuration > 0.0, "wrench.calibration.duration must be > 0");
-        misc::require(calibMaxLinearSpeed > 0.0, "wrench.calibration.max_linear_speed must be > 0");
-        misc::require(calibMaxAngularSpeed > 0.0, "wrench.calibration.max_angular_speed must be > 0");
+        for (const auto& item : std::initializer_list<std::pair<const Vec3d*, const char*>>{
+                {&extForceThreshCalib, "wrench.calibration.ext_force_thresh_calib"},
+                {&extTorqueThreshCalib, "wrench.calibration.ext_torque_thresh_calib"},
+                {&linVelThreshCalib, "wrench.calibration.lin_vel_thresh_calib"},
+                {&angVelThreshCalib, "wrench.calibration.ang_vel_thresh_calib"},
+                {&linVelThreshStop, "wrench.calibration.lin_vel_thresh_stop"},
+                {&angVelThreshStop, "wrench.calibration.ang_vel_thresh_stop"},
+                {&extForceLimit, "wrench.limits.force"},
+                {&extTorqueLimit, "wrench.limits.torque"}}) {
+            misc::requireVec3(*item.first, item.second);
+            misc::require((item.first->array() >= 0.0).all(), std::string(item.second) + " must be >= 0");
+        }
         misc::require(forceThreshold >= 0.0, "wrench.gate.force_threshold must be >= 0");
         misc::require(torqueThreshold >= 0.0, "wrench.gate.torque_threshold must be >= 0");
         misc::require(forceSteepness > 0.0, "wrench.gate.force_steepness must be > 0");
         misc::require(torqueSteepness > 0.0, "wrench.gate.torque_steepness must be > 0");
-        misc::require(forceLimit >= 0.0, "wrench.limits.force must be >= 0");
-        misc::require(torqueLimit >= 0.0, "wrench.limits.torque must be >= 0");
-        misc::require(forceRateLimit >= 0.0, "wrench.limits.force_rate must be >= 0");
-        misc::require(torqueRateLimit >= 0.0, "wrench.limits.torque_rate must be >= 0");
+        actuator.validate();
         mhe.validate();
     }
     std::string summary() const {
         std::ostringstream out;
         out << "wrench: enabled=" << (enabled ? "true" : "false")
-            << " backend=" << backend;
+            << " backend=" << backend
+            << " actuator_type=" << actuator.thrustType;
         return out.str();
     }
 };

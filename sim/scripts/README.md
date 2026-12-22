@@ -38,6 +38,8 @@ Published topics:
 - `odom_world` (`nav_msgs/Odometry`)
 - `joint_states` (`sensor_msgs/JointState`)
 - `sim/wrench_truth` (`arcmsgs/ActuatorWrench`) — injected disturbance truth
+- `sensor/esc_telem` (`arcmsgs/EscTelemetry`) — simulated per-rotor thrust,
+  motor command and RPM feedback
 - TF `world -> base_link`
 
 Subscribed topic (for both quadrotor and full_act):
@@ -289,6 +291,9 @@ Monitoring topics:
 - `grasp/wrench` (`arcmsgs/WrenchEstimate`) — applied estimate, `backend=0`
   analytic, `backend=1` MHE, plus solver time and validity
 - `sim/wrench_truth` — disturbance injected by the plant
+- `sensor/esc_telem` — simulated ESC thrust feedback; set
+  `wrench.actuator.thrust_type: 1` to use it as the estimator actuator input,
+  or `0` to fall back to the command wrench with actuator lag compensation
 
 Inject a step force (world frame) during regression:
 

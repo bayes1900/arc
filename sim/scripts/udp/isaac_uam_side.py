@@ -66,6 +66,7 @@ class IsaacUamSide:
         objectPose=None,
         seq=0,
         disturbanceTruth=None,
+        esc=None,
     ):
         self.stateSender.send(
             stamp,
@@ -79,6 +80,7 @@ class IsaacUamSide:
             objectPose,
             seq,
             disturbanceTruth,
+            esc,
         )
 
     def pollCommand(self):

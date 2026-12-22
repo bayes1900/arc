@@ -167,7 +167,6 @@ TEST(TaskControllerTest, PayloadChangesHoverMassAndIsClearedByReset) {
 TEST(TaskControllerTest, ItermSamplesPredictedPoseWithSolveStampElapsed) {
     arc::ManipulationConfig config;
     config.robot.descriptionFile = arc_test::urdfPath();
-    config.mpc.iterm.enabled = true;
     config.mpc.iterm.forceGain = arc::Vec3d::Constant(1.0);
     config.mpc.iterm.torqueGain = arc::Vec3d::Constant(1.0);
     arc::UamState state = makeState();

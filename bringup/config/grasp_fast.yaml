@@ -45,3 +45,7 @@ tasks:
 wrench:
   enabled: true
   backend: mhe
+  actuator:
+    thrust_type: 1
+    time_constant: 0.02
+    esc_timeout: 0.05

@@ -74,6 +74,33 @@ class UdpProtocolTest(unittest.TestCase):
         self.assertEqual(
             state["object"]["orientation"], [0.5, -0.5, -0.5, 0.5])
 
+    def testStateRoundTripIncludesEscTelemetry(self):
+        payload = encodeState(
+            2.0,
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 1.4, 1.3, 1.4, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            0.0,
+            esc={
+                "stamp": 2.0,
+                "seq": 4,
+                "thrust": [10.0, 11.0, 12.0, 13.0],
+                "motor_norm": [0.4, 0.45, 0.5, 0.55],
+                "rpm": [1000.0, 1100.0, 1200.0, 1300.0],
+                "valid": True,
+            },
+        )
+        state = decodeState(payload)
+        self.assertIsNotNone(state)
+        self.assertEqual(state["esc"]["stamp"], 2.0)
+        self.assertEqual(state["esc"]["seq"], 4)
+        self.assertEqual(state["esc"]["thrust"], [10.0, 11.0, 12.0, 13.0])
+        self.assertEqual(state["esc"]["motor_norm"], [0.4, 0.45, 0.5, 0.55])
+        self.assertIs(state["esc"]["valid"], True)
+
     def testCommandRoundTrip(self):
         payload = encodeCommand(
             [1.0, 2.0, 3.0], [0.1, 0.2, 0.3],

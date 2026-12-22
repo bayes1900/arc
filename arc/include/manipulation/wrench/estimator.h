@@ -3,14 +3,10 @@
 #include <base/iarc.h>
 #include <manipulation/config/wrench.h>
 #include <manipulation/core/data.h>
+#include <manipulation/wrench/filter.h>
+#include <manipulation/wrench/imu.h>
 
 namespace arc {
-
-struct WrenchImuSample {
-    Vec3d specificForceBody{Vec3d::Zero()};
-    Vec3d angularVelocityBody{Vec3d::Zero()};
-    bool valid{false};
-};
 
 struct WrenchModel {
     double mass{0.0};
@@ -18,12 +14,26 @@ struct WrenchModel {
     Mat3d inertia{Mat3d::Identity()};
 };
 
+struct WrenchActuatorSample {
+    double stamp{0.0};
+    Vec3d forceWorld{Vec3d::Zero()};
+    Vec3d torqueBody{Vec3d::Zero()};
+    bool valid{false};
+};
+
 class WrenchEstimator {
 public:
     WrenchEstimator(const WrenchConfig& config, const WrenchModel& model)
         : config_(config)
         , model_(model)
-    {}
+    {
+        sensorFilter_.configure(config_.sensorGeneral);
+        omegaDotFilter_.configure(config_.omegaDot);
+        externalForceFilter_.configure(config_.wrenchFilter);
+        externalTorqueFilter_.configure(config_.wrenchFilter);
+        commandForceFilter_.configure(config_.sensorGeneral);
+        commandTorqueFilter_.configure(config_.sensorGeneral);
+    }
 
 public:
     void setModel(const WrenchModel& model) {
@@ -33,61 +43,81 @@ public:
             reset();
         }
     }
-    const Vec3d& rawForce() const {
-        return raw_.forceWorld;
+    const Vec3d& rawDistForceWorld() const {
+        return rawDist_.forceWorld;
     }
-    const Vec3d& rawTorque() const {
-        return raw_.torqueBody;
+    const Vec3d& rawDistTorqueBody() const {
+        return rawDist_.torqueBody;
     }
-    bool rawValid() const {
-        return raw_.valid;
+    const Vec3d& measurementForceWorld() const {
+        return measurement_.forceWorld;
+    }
+    const Vec3d& measurementTorqueBody() const {
+        return measurement_.torqueBody;
+    }
+    bool measurementValid() const {
+        return measurement_.valid;
     }
     void reset() {
         state_ = State::STOPPED;
         hasPrevious_ = false;
         previousVelocity_.setZero();
         previousAngularVelocity_.setZero();
-        clearMotionFilters_();
-        filteredForce_.setZero();
-        filteredTorque_.setZero();
+        hasPreviousImuGyro_ = false;
+        previousImuGyro_.setZero();
+        lastImuValid_ = false;
+        sensorFilter_.reset();
+        omegaDotFilter_.reset();
+        externalForceFilter_.reset();
+        externalTorqueFilter_.reset();
+        commandForceFilter_.reset();
+        commandTorqueFilter_.reset();
+        hasAppliedCommand_ = false;
+        filteredCommandForceWorld_.setZero();
+        filteredCommandTorqueBody_.setZero();
+        actuatorForceWorld_.setZero();
+        actuatorTorqueBody_.setZero();
         resetCalibration_();
-        raw_ = WrenchEstimate();
-        resetOutput_();
+        resetGate_();
+        measurement_ = WrenchEstimate();
+        rawDist_ = WrenchEstimate();
     }
 
 public:
-    WrenchEstimate update(const UamState& state, const WrenchCommand& command, double dt, bool allowCalibration, const Vec3d& armTorqueBody=Vec3d::Zero(), const WrenchImuSample& imu=WrenchImuSample()) {
-        WrenchEstimate estimate;
+    WrenchEstimate update(
+        const UamState& state,
+        const WrenchCommand& command,
+        double dt,
+        bool allowCalibration,
+        const Vec3d& armTorqueBody=Vec3d::Zero(),
+        const WrenchImuSample& imu=WrenchImuSample(),
+        const WrenchActuatorSample& actuator=WrenchActuatorSample()
+    ) {
         if (!config_.enabled) {
             reset();
-            return estimate;
+            return WrenchEstimate();
         }
-        const bool imuValid = imu.valid && state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-9;
-        if (!hasPrevious_) {
-            previousVelocity_ = state.velocity;
-            previousAngularVelocity_ = state.angularVelocity;
-            if (imuValid) {
-                previousImuGyro_ = imu.angularVelocityBody;
-            }
-            lastImuValid_ = imuValid;
-            hasPrevious_ = true;
-            return estimate;
-        }
+        const bool imuValid = imuSampleValid_(state, imu);
         const bool sourceChanged = imuValid != lastImuValid_;
         lastImuValid_ = imuValid;
-        if (imuValid) {
-            updateImuFilters_(imu, dt, sourceChanged);
-        } else {
-            updateStateFilters_(state, dt, sourceChanged);
+        updateActuatorWrench_(command, dt, actuator);
+        if (sourceChanged) {
+            resetSourceFilters_();
         }
-        const Vec3d forceRaw = computeRawForce_(state, command, imuValid);
-        const Vec3d torqueRaw = inertialTorque_(filteredAngularVelocity_, filteredAngularAcceleration_) - command.torque - armTorqueBody;
-        raw_.forceWorld = forceRaw;
-        raw_.torqueBody = torqueRaw;
-        raw_.valid = true;
-        estimate = updateState_(state, forceRaw, torqueRaw, dt, allowCalibration);
-        previousVelocity_ = state.velocity;
-        previousAngularVelocity_ = state.angularVelocity;
+        if (imuValid) {
+            updateImuMeasurement_(state, dt, imu, armTorqueBody);
+        } else if (hasPrevious_) {
+            updateOdomMeasurement_(state, dt, armTorqueBody);
+        } else {
+            rememberState_(state);
+            return WrenchEstimate();
+        }
+        measurement_.valid = true;
+        rawDist_.forceWorld = externalForceFilter_.filter(measurement_.forceWorld);
+        rawDist_.torqueBody = externalTorqueFilter_.filter(measurement_.torqueBody);
+        rawDist_.valid = true;
+        const WrenchEstimate estimate = updateState_(state, rawDist_, dt, allowCalibration);
+        rememberState_(state);
         return estimate;
     }
     bool running() const {
@@ -106,115 +136,141 @@ private:
     Vec3d inertialTorque_(const Vec3d& angularVelocity, const Vec3d& angularAcceleration) const {
         return model_.inertia * angularAcceleration + angularVelocity.cross(model_.inertia * angularVelocity);
     }
-    Vec3d computeRawForce_(const UamState& state, const WrenchCommand& command, bool imuValid) const {
-        if (imuValid) {
-            const Mat3d rotation = state.orientation.normalized().toRotationMatrix();
-            return rotation * (model_.mass * filteredSpecificForceBody_) - command.force;
-        }
-        return model_.mass * (filteredAcceleration_ - model_.gravity) - command.force;
+    static bool imuSampleValid_(const UamState& state, const WrenchImuSample& imu) {
+        return imu.valid && state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-9
+            && imu.specificForceBody.allFinite() && imu.angularVelocityBody.allFinite();
     }
-    void clearMotionFilters_() {
-        filteredAcceleration_.setZero();
-        filteredAngularAcceleration_.setZero();
-        filteredSpecificForceBody_.setZero();
-        filteredAngularVelocity_.setZero();
-        previousImuGyro_.setZero();
-        lastImuValid_ = false;
+    void resetSourceFilters_() {
+        sensorFilter_.reset();
+        omegaDotFilter_.reset();
+        hasPreviousImuGyro_ = false;
     }
-    void updateImuFilters_(const WrenchImuSample& imu, double dt, bool sourceChanged) {
-        if (sourceChanged) {
-            filteredSpecificForceBody_ = imu.specificForceBody;
-            filteredAngularVelocity_ = imu.angularVelocityBody;
-            filteredAngularAcceleration_.setZero();
-            previousImuGyro_ = imu.angularVelocityBody;
-            return;
+    void updateImuMeasurement_(const UamState& state, double dt, const WrenchImuSample& imu, const Vec3d& armTorqueBody) {
+        Vec3d angularAcceleration = Vec3d::Zero();
+        if (imu.angularAccelerationValid) {
+            angularAcceleration = imu.angularAccelerationBody;
+        } else if (hasPreviousImuGyro_) {
+            angularAcceleration = (imu.angularVelocityBody - previousImuGyro_) / dt;
         }
-        lowPass_(filteredSpecificForceBody_, imu.specificForceBody, dt, config_.velocityFilterTau);
-        lowPass_(filteredAngularVelocity_, imu.angularVelocityBody, dt, config_.velocityFilterTau);
-        const Vec3d angularAcceleration = (imu.angularVelocityBody - previousImuGyro_) / dt;
         previousImuGyro_ = imu.angularVelocityBody;
-        lowPass_(filteredAngularAcceleration_, angularAcceleration, dt, config_.velocityFilterTau);
+        hasPreviousImuGyro_ = true;
+        const Vec3d filteredSpecificForce = sensorFilter_.filter(imu.specificForceBody);
+        const Vec3d filteredAngularVelocity = sensorFilter_.filter(imu.angularVelocityBody);
+        const Vec3d filteredAngularAcceleration = omegaDotFilter_.filter(angularAcceleration);
+        const Mat3d rotation = state.orientation.normalized().toRotationMatrix();
+        measurement_.forceWorld = rotation * (model_.mass * filteredSpecificForce) - actuatorForceWorld_;
+        measurement_.torqueBody = inertialTorque_(filteredAngularVelocity, filteredAngularAcceleration) - actuatorTorqueBody_ - armTorqueBody;
     }
-    void updateStateFilters_(const UamState& state, double dt, bool sourceChanged) {
+    void updateOdomMeasurement_(const UamState& state, double dt, const Vec3d& armTorqueBody) {
         const Vec3d acceleration = (state.velocity - previousVelocity_) / dt;
         const Vec3d angularAcceleration = (state.angularVelocity - previousAngularVelocity_) / dt;
-        if (sourceChanged) {
-            filteredAngularVelocity_ = state.angularVelocity;
-            filteredAcceleration_ = acceleration;
-            filteredAngularAcceleration_ = angularAcceleration;
+        const Vec3d filteredAngularVelocity = sensorFilter_.filter(state.angularVelocity);
+        const Vec3d filteredAcceleration = sensorFilter_.filter(acceleration);
+        const Vec3d filteredAngularAcceleration = omegaDotFilter_.filter(angularAcceleration);
+        measurement_.forceWorld = model_.mass * (filteredAcceleration - model_.gravity) - actuatorForceWorld_;
+        measurement_.torqueBody = inertialTorque_(filteredAngularVelocity, filteredAngularAcceleration) - actuatorTorqueBody_ - armTorqueBody;
+    }
+    void rememberState_(const UamState& state) {
+        previousVelocity_ = state.velocity;
+        previousAngularVelocity_ = state.angularVelocity;
+        hasPrevious_ = true;
+    }
+    void updateActuatorWrench_(const WrenchCommand& command, double dt, const WrenchActuatorSample& actuator) {
+        const bool measuredValid = actuator.valid && actuator.forceWorld.allFinite() && actuator.torqueBody.allFinite();
+        const bool measured = config_.actuator.thrustType == 1 && measuredValid;
+        if (measured) {
+            hasAppliedCommand_ = false;
+            actuatorForceWorld_ = actuator.forceWorld;
+            actuatorTorqueBody_ = actuator.torqueBody;
             return;
         }
-        lowPass_(filteredAngularVelocity_, state.angularVelocity, dt, config_.velocityFilterTau);
-        lowPass_(filteredAcceleration_, acceleration, dt, config_.velocityFilterTau);
-        lowPass_(filteredAngularAcceleration_, angularAcceleration, dt, config_.velocityFilterTau);
+        const double tau = config_.actuator.timeConstant;
+        const double alpha = !(tau > 0.0) ? 1.0 : dt / (dt + tau);
+        if (!hasAppliedCommand_) {
+            hasAppliedCommand_ = true;
+            filteredCommandForceWorld_.setZero();
+            filteredCommandTorqueBody_.setZero();
+            commandForceFilter_.reset();
+            commandTorqueFilter_.reset();
+        }
+        const Vec3d delayedForce = alpha * command.force + (1.0 - alpha) * filteredCommandForceWorld_;
+        const Vec3d delayedTorque = alpha * command.torque + (1.0 - alpha) * filteredCommandTorqueBody_;
+        filteredCommandForceWorld_ = commandForceFilter_.filter(delayedForce);
+        filteredCommandTorqueBody_ = commandTorqueFilter_.filter(delayedTorque);
+        actuatorForceWorld_ = filteredCommandForceWorld_;
+        actuatorTorqueBody_ = filteredCommandTorqueBody_;
     }
-    void updateForceFilters_(const Vec3d& forceRaw, const Vec3d& torqueRaw, double dt) {
-        lowPass_(filteredForce_, forceRaw, dt, config_.forceFilterTau);
-        lowPass_(filteredTorque_, torqueRaw, dt, config_.torqueFilterTau);
+    static bool belowThreshold_(const Vec3d& value, const Vec3d& threshold) {
+        return std::abs(value[0]) < threshold[0] && std::abs(value[1]) < threshold[1] && std::abs(value[2]) < threshold[2];
     }
-    bool calibrationStable_(const UamState& state) const {
-        return state.velocity.norm() < config_.calibMaxLinearSpeed && state.angularVelocity.norm() < config_.calibMaxAngularSpeed;
+    bool calibrationVelocityBelow_(const UamState& state) const {
+        return belowThreshold_(state.velocity, config_.linVelThreshCalib) && belowThreshold_(state.angularVelocity, config_.angVelThreshCalib);
     }
-    void startCalibration_(const Vec3d& forceRaw, const Vec3d& torqueRaw) {
+    bool runningVelocityBelow_(const UamState& state) const {
+        return belowThreshold_(state.velocity, config_.linVelThreshStop) && belowThreshold_(state.angularVelocity, config_.angVelThreshStop);
+    }
+    bool wrenchBelowCalibration_(const WrenchEstimate& wrench) const {
+        return belowThreshold_(wrench.forceWorld, config_.extForceThreshCalib) && belowThreshold_(wrench.torqueBody, config_.extTorqueThreshCalib);
+    }
+    void startCalibration_() {
         state_ = State::CALIBRATING;
         resetCalibration_();
-        filteredForce_ = forceRaw;
-        filteredTorque_ = torqueRaw;
+        resetGate_();
     }
     void abortCalibration_() {
         state_ = State::STOPPED;
         resetCalibration_();
+        resetGate_();
     }
-    void updateCalibration_(const Vec3d& forceRaw, const Vec3d& torqueRaw, double dt) {
-        updateForceFilters_(forceRaw, torqueRaw, dt);
+    void updateCalibration_(const WrenchEstimate& rawDist, double dt) {
         ++ calibSamples_;
         calibTime_ += dt;
-        forceSum_ += filteredForce_;
-        torqueSum_ += filteredTorque_;
+        forceSum_ += rawDist.forceWorld;
+        torqueSum_ += rawDist.torqueBody;
         if (calibTime_ < config_.calibDuration) {
             return;
         }
         forceOffset_ = forceSum_ / static_cast<double>(calibSamples_);
         torqueOffset_ = torqueSum_ / static_cast<double>(calibSamples_);
         state_ = State::RUNNING;
-        resetOutput_();
     }
-    WrenchEstimate runningEstimate_(const Vec3d& forceRaw, const Vec3d& torqueRaw, double dt) {
-        updateForceFilters_(forceRaw, torqueRaw, dt);
-        Vec3d force = filteredForce_ - forceOffset_;
-        Vec3d torque = filteredTorque_ - torqueOffset_;
-        force = clamp_(applyGate_(force, config_.forceThreshold, config_.forceSteepness), config_.forceLimit);
-        torque = clamp_(applyGate_(torque, config_.torqueThreshold, config_.torqueSteepness), config_.torqueLimit);
-        if (lastOutput_.valid) {
-            force = rateLimit_(force, lastOutput_.forceWorld, dt, config_.forceRateLimit);
-            torque = rateLimit_(torque, lastOutput_.torqueBody, dt, config_.torqueRateLimit);
-        }
+    WrenchEstimate runningEstimate_(const WrenchEstimate& rawDist) {
+        const Vec3d calibratedForce = rawDist.forceWorld - forceOffset_;
+        const Vec3d calibratedTorque = rawDist.torqueBody - torqueOffset_;
         WrenchEstimate estimate;
-        estimate.forceWorld = force;
-        estimate.torqueBody = torque;
+        for (int i = 0; i < 3; ++ i) {
+            forceGate_[i] = sigmoid_(std::abs(calibratedForce[i]), config_.forceThreshold, config_.forceSteepness);
+            torqueGate_[i] = sigmoid_(std::abs(calibratedTorque[i]), config_.torqueThreshold, config_.torqueSteepness);
+            estimate.forceWorld[i] = std::clamp(calibratedForce[i] * forceGate_[i], -config_.extForceLimit[i], config_.extForceLimit[i]);
+            estimate.torqueBody[i] = std::clamp(calibratedTorque[i] * torqueGate_[i], -config_.extTorqueLimit[i], config_.extTorqueLimit[i]);
+        }
         estimate.valid = true;
-        lastOutput_ = estimate;
         return estimate;
     }
-    WrenchEstimate updateState_(const UamState& state, const Vec3d& forceRaw, const Vec3d& torqueRaw, double dt, bool allowCalibration) {
-        const bool stable = calibrationStable_(state);
+    WrenchEstimate updateState_(const UamState& state, const WrenchEstimate& rawDist, double dt, bool allowCalibration) {
         switch (state_) {
             case State::STOPPED: {
-                if (allowCalibration && stable) {
-                    startCalibration_(forceRaw, torqueRaw);
+                if (allowCalibration && calibrationVelocityBelow_(state) && wrenchBelowCalibration_(rawDist)) {
+                    startCalibration_();
                 }
                 return WrenchEstimate();
             }
             case State::CALIBRATING: {
-                if (!allowCalibration || !stable) {
+                if (!allowCalibration || !runningVelocityBelow_(state) || !wrenchBelowCalibration_(rawDist)) {
                     abortCalibration_();
                 } else {
-                    updateCalibration_(forceRaw, torqueRaw, dt);
+                    updateCalibration_(rawDist, dt);
                 }
                 return WrenchEstimate();
             }
             case State::RUNNING: {
-                return runningEstimate_(forceRaw, torqueRaw, dt);
+                if (!runningVelocityBelow_(state)) {
+                    state_ = State::STOPPED;
+                    resetCalibration_();
+                    resetGate_();
+                    return WrenchEstimate();
+                }
+                return runningEstimate_(rawDist);
             }
         }
         return WrenchEstimate();
@@ -227,39 +283,12 @@ private:
         calibSamples_ = 0;
         calibTime_ = 0.0;
     }
-    void resetOutput_() {
-        lastOutput_ = WrenchEstimate();
+    void resetGate_() {
+        forceGate_.fill(0.0);
+        torqueGate_.fill(0.0);
     }
-    static void lowPass_(Vec3d& value, const Vec3d& raw, double dt, double tau) {
-        if (!(tau > 0.0)) {
-            value = raw;
-            return;
-        }
-        value += (dt / (tau + dt)) * (raw - value);
-    }
-    static Vec3d applyGate_(const Vec3d& value, double threshold, double steepness) {
-        if (!(threshold > 0.0)) {
-            return value;
-        }
-        Vec3d gated;
-        for (int i = 0; i < 3; ++ i) {
-            const double magnitude = std::abs(value[i]);
-            const double gate = 1.0 / (1.0 + std::exp(-steepness * (magnitude - threshold)));
-            gated[i] = value[i] * gate;
-        }
-        return gated;
-    }
-    static Vec3d clamp_(const Vec3d& value, double limit) {
-        return value.cwiseMax(Vec3d::Constant(-limit)).cwiseMin(Vec3d::Constant(limit));
-    }
-    static Vec3d rateLimit_(const Vec3d& value, const Vec3d& previous, double dt, double maxRate) {
-        const double maxStep = maxRate * dt;
-        Vec3d result = previous;
-        for (int i = 0; i < 3; ++ i) {
-            const double delta = std::clamp(value[i] - previous[i], -maxStep, maxStep);
-            result[i] = previous[i] + delta;
-        }
-        return result;
+    static double sigmoid_(double value, double threshold, double steepness) {
+        return 1.0 / (1.0 + std::exp(-steepness * (value - threshold)));
     }
 
 private:
@@ -269,22 +298,30 @@ private:
     bool hasPrevious_{false};
     Vec3d previousVelocity_{Vec3d::Zero()};
     Vec3d previousAngularVelocity_{Vec3d::Zero()};
-    Vec3d filteredAcceleration_{Vec3d::Zero()};
-    Vec3d filteredAngularAcceleration_{Vec3d::Zero()};
-    Vec3d filteredSpecificForceBody_{Vec3d::Zero()};
-    Vec3d filteredAngularVelocity_{Vec3d::Zero()};
     Vec3d previousImuGyro_{Vec3d::Zero()};
+    bool hasPreviousImuGyro_{false};
     bool lastImuValid_{false};
-    WrenchEstimate raw_;
-    Vec3d filteredForce_{Vec3d::Zero()};
-    Vec3d filteredTorque_{Vec3d::Zero()};
+    Vec3Biquad sensorFilter_;
+    Vec3Biquad omegaDotFilter_;
+    Vec3Biquad externalForceFilter_;
+    Vec3Biquad externalTorqueFilter_;
+    Vec3Biquad commandForceFilter_;
+    Vec3Biquad commandTorqueFilter_;
+    bool hasAppliedCommand_{false};
+    Vec3d filteredCommandForceWorld_{Vec3d::Zero()};
+    Vec3d filteredCommandTorqueBody_{Vec3d::Zero()};
+    Vec3d actuatorForceWorld_{Vec3d::Zero()};
+    Vec3d actuatorTorqueBody_{Vec3d::Zero()};
+    WrenchEstimate measurement_;
+    WrenchEstimate rawDist_;
     Vec3d forceOffset_{Vec3d::Zero()};
     Vec3d torqueOffset_{Vec3d::Zero()};
     Vec3d forceSum_{Vec3d::Zero()};
     Vec3d torqueSum_{Vec3d::Zero()};
     int calibSamples_{0};
     double calibTime_{0.0};
-    WrenchEstimate lastOutput_;
+    std::array<double, 3> forceGate_{{0.0, 0.0, 0.0}};
+    std::array<double, 3> torqueGate_{{0.0, 0.0, 0.0}};
 };
 
 } // arc

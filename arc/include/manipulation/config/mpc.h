@@ -26,9 +26,8 @@ struct MpcWarmupConfig {
 };
 
 struct MpcIntegralConfig {
-    bool enabled{false};
-    Vec3d forceGain{Vec3d::Zero()};
-    Vec3d torqueGain{Vec3d::Zero()};
+    Vec3d forceGain{Vec3d::Constant(1.0)};
+    Vec3d torqueGain{Vec3d::Constant(0.5)};
     Vec3d forceLimit{Vec3d::Constant(5.0)};
     Vec3d torqueLimit{Vec3d::Constant(1.0)};
 
@@ -45,7 +44,6 @@ struct MpcIntegralConfig {
         return true;
     }
     void readYaml(const YamlReader& section) {
-        section.read("enabled", enabled);
         double scalar = 0.0;
         if (readOptionalScalar_(section, "force_gain", scalar)) {
             forceGain = Vec3d::Constant(scalar);
@@ -180,7 +178,6 @@ struct MpcConfig {
             << " filter=" << outputFilterGain << " latency=" << actuationLatency
             << " actuator_tau=" << actuatorTimeConstant
             << " warmup=" << (warmup.enabled ? "true" : "false")
-            << " iterm=" << (iterm.enabled ? "true" : "false")
             << " recovery=" << recoveryTimeout;
         return out.str();
     }

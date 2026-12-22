@@ -4,7 +4,6 @@
 #include <manipulation/config/wrench.h>
 #include <manipulation/core/data.h>
 #include <manipulation/core/dynamics.h>
-
 #include <acados_solver_ocp_wrench_mhe_156715a1.h>
 
 namespace arc {

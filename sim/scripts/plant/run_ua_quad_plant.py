@@ -498,17 +498,14 @@ def main():
         graspCycleResetAt = 0.0
 
         px4Mode = args.px4 or args.px4_local
-        vehicle = None
-        allocation = None
+        vehiclePath = args.vehicle or DEFAULT_VEHICLE
+        vehicle = VehicleConfig(vehiclePath)
+        allocation = vehicle.buildAllocation()
+        motorState = np.zeros(len(vehicle.rotorNames))
         px4Transport = None
         px4Hil = None
         hilState = None
-        motorState = None
         if px4Mode:
-            vehiclePath = args.vehicle or DEFAULT_VEHICLE
-            vehicle = VehicleConfig(vehiclePath)
-            allocation = vehicle.buildAllocation()
-            motorState = np.zeros(len(vehicle.rotorNames))
             hilState = PlantHilState(robot, device)
             if args.px4:
                 px4Transport = UdpPx4Transport(
@@ -618,13 +615,42 @@ def main():
         prevStep = -1
         commandTime = 0.0
         attitudeIntegral = np.zeros(3)
-        wrenchForceState = None
-        wrenchTorqueState = None
+        escState = {
+            "stamp": 0.0,
+            "seq": 0,
+            "thrust": [0.0] * len(vehicle.rotorNames),
+            "motor_norm": [0.0] * len(vehicle.rotorNames),
+            "rpm": [0.0] * len(vehicle.rotorNames),
+            "valid": True,
+        }
         startTime = time.monotonic()
         step = 0
         latencyTrace = os.environ.get("LATENCY_TRACE") == "1"
         stateSeq = 0
         lastDisturbanceTruth = None
+
+        def liveComState():
+            rootPosNow = robot.data.root_pos_w[0].cpu().numpy()
+            rootQuatNow = quatXyzwToWxyz(
+                robot.data.root_quat_w[0].cpu().tolist())
+            rotBodyNow = quatToMatrix(rootQuatNow)
+            massesNow = robot.data.body_mass[0].cpu().numpy()
+            comsNow = robot.data.body_com_pos_w[0].cpu().numpy()
+            comWorldNow = (massesNow[:, None] * comsNow).sum(axis=0) / max(massesNow.sum(), 1e-9)
+            comBaseFlu = rotBodyNow.T @ (comWorldNow - rootPosNow)
+            return rootPosNow, rotBodyNow, comWorldNow, comBaseFlu
+
+        def updateEscState(stamp, seq, motorStateNow, thrusts):
+            rpm = []
+            for index, thrust in enumerate(thrusts):
+                ct = max(float(vehicle.rotorCt[index]), 1e-9)
+                rpm.append(math.sqrt(max(float(thrust) / ct, 0.0)) * 60.0 / (2.0 * math.pi))
+            escState["stamp"] = float(stamp)
+            escState["seq"] = int(seq)
+            escState["thrust"] = [float(v) for v in thrusts]
+            escState["motor_norm"] = [float(v) for v in motorStateNow]
+            escState["rpm"] = rpm
+            escState["valid"] = True
 
         def sendStateSnapshot():
             nonlocal stateSeq
@@ -642,6 +668,7 @@ def main():
                 objectPose=None,
                 seq=stateSeq,
                 disturbanceTruth=lastDisturbanceTruth,
+                esc=escState,
             )
             if latencyTrace and stateSeq % 10 == 0:
                 print(
@@ -797,9 +824,11 @@ def main():
                     rotorAxesFlu = vehicle.rotorAxesFlu()
                     netForceWorld = np.zeros(3)
                     netTorqueBody = np.zeros(3)
+                    thrusts = []
                     for rotorIndex in range(len(vehicle.rotorNames)):
                         thrust = (float(motorState[rotorIndex])
                                   * float(vehicle.rotorMaxThrusts[rotorIndex]))
+                        thrusts.append(float(thrust))
                         axisFlu = rotorAxesFlu[rotorIndex]
                         forceBody = thrust * axisFlu
                         netForceWorld += rotBody @ forceBody
@@ -807,6 +836,7 @@ def main():
                             rotorPositionsCogFlu[rotorIndex], forceBody)
                         netTorqueBody += (-float(vehicle.rotorKm[rotorIndex])
                                           * thrust * axisFlu)
+                    updateEscState((step + 1) * dt, step + 1, motorState, thrusts)
                     if step % 250 == 0:
                         print(
                             "PX4_WRENCH cmd_flu=%s cmd_frd=%s actual_flu=%s motors=%s"
@@ -838,27 +868,48 @@ def main():
                             np.round(setpoint, 3).tolist(),
                             np.round(outForce.numpy()[0, baseBody], 3).tolist()), flush=True)
                 else:
-                    if wrenchForceState is None:
-                        wrenchForceState = np.asarray(forceCommand, dtype=np.float64).copy()
-                        wrenchTorqueState = np.asarray(torqueCommand, dtype=np.float64).copy()
-                    wrenchForceState = wrenchForceState + actuatorAlpha * (forceCommand - wrenchForceState)
-                    wrenchTorqueState = wrenchTorqueState + actuatorAlpha * (torqueCommand - wrenchTorqueState)
-                    appliedForceWorld = np.asarray(wrenchForceState, dtype=np.float64).copy()
-                    appliedTorqueBody = np.asarray(wrenchTorqueState, dtype=np.float64).copy()
-                    force = torch.tensor(
-                        appliedForceWorld, device=device, dtype=torch.float32).reshape(1, 1, 3)
-                    torque = torch.tensor(
-                        appliedTorqueBody, device=device, dtype=torch.float32).reshape(1, 1, 3)
-                    positions = None
+                    rootPos, rotBody, systemComWorld, liveComBaseFlu = liveComState()
+                    forceBodyFlu = rotBody.T @ forceCommand
+                    deltaComFlu = liveComBaseFlu - vehicle.comOffsetBaseFlu()
+                    torqueStaticBodyFlu = torqueCommand + np.cross(deltaComFlu, forceBodyFlu)
+                    forceFrd = FrameConvention.FLU_TO_FRD @ forceBodyFlu
+                    torqueFrd = FrameConvention.FLU_TO_FRD @ torqueStaticBodyFlu
+                    wrenchFrd = np.concatenate([torqueFrd, forceFrd])
+                    motors = allocation.motorCommands(wrenchFrd)
+                    motorState += actuatorAlpha * (motors - motorState)
+                    motorState = np.clip(motorState, 0.0, 1.0)
+                    rotorPositionsCogFlu = vehicle.rotorPositionsFlu() - liveComBaseFlu
+                    rotorAxesFlu = vehicle.rotorAxesFlu()
+                    netForceWorld = np.zeros(3)
+                    netTorqueBodyFlu = np.zeros(3)
+                    thrusts = []
+                    for rotorIndex in range(len(vehicle.rotorNames)):
+                        thrust = (float(motorState[rotorIndex])
+                                  * float(vehicle.rotorMaxThrusts[rotorIndex]))
+                        thrusts.append(float(thrust))
+                        axisFlu = rotorAxesFlu[rotorIndex]
+                        forceBody = thrust * axisFlu
+                        netForceWorld += rotBody @ forceBody
+                        netTorqueBodyFlu += np.cross(
+                            rotorPositionsCogFlu[rotorIndex], forceBody)
+                        netTorqueBodyFlu += (-float(vehicle.rotorKm[rotorIndex])
+                                             * thrust * axisFlu)
                     point = None
                     if args.force_point == "system-com":
-                        masses = robot.data.body_mass[0].cpu().numpy()
-                        coms = robot.data.body_com_pos_w[0].cpu().numpy()
-                        point = (masses[:, None] * coms).sum(axis=0) / masses.sum()
+                        point = systemComWorld
                     elif args.force_point == "base-origin":
                         point = robot.data.root_link_pos_w[0].cpu().numpy()
                     elif args.force_point == "base-com":
                         point = robot.data.body_com_pos_w[0, baseBody].cpu().numpy()
+                    appliedTorqueBody = netTorqueBodyFlu.copy()
+                    if point is not None:
+                        appliedTorqueBody += rotBody.T @ np.cross(
+                            systemComWorld - point, netForceWorld)
+                    force = torch.tensor(
+                        netForceWorld, device=device, dtype=torch.float32).reshape(1, 1, 3)
+                    torque = torch.tensor(
+                        appliedTorqueBody, device=device, dtype=torch.float32).reshape(1, 1, 3)
+                    positions = None
                     if point is not None:
                         positions = torch.tensor(
                             [[point]], device=device, dtype=torch.float32)
@@ -866,6 +917,7 @@ def main():
                         force, None, positions, body_ids=[baseBody], env_ids=[0], is_global=True)
                     composer.add_forces_and_torques_index(
                         None, torque, body_ids=[baseBody], env_ids=[0], is_global=False)
+                    updateEscState((step + 1) * dt, step + 1, motorState, thrusts)
 
                 lastDisturbanceTruth = None
                 disturbanceForce = np.asarray(
@@ -1077,6 +1129,7 @@ def main():
                     objectPose=objectPose if not holdForPx4 else None,
                     seq=stateSeq,
                     disturbanceTruth=lastDisturbanceTruth,
+                    esc=escState,
                 )
                 if latencyTrace and stateSeq % 10 == 0:
                     print(
