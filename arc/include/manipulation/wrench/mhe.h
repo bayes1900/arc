@@ -68,12 +68,10 @@ private:
     static constexpr int ParameterSize = 19;
     static constexpr int ArrivalStateOffset = 20;
     static_assert(MeasurementSize + 6 == ArrivalStateOffset, "unexpected MHE stage layout");
-    static_assert(ArrivalStateOffset + wrench_mhe_generated::NX == wrench_mhe_generated::NY0,
-        "unexpected MHE arrival layout");
+    static_assert(ArrivalStateOffset + wrench_mhe_generated::NX == wrench_mhe_generated::NY0, "unexpected MHE arrival layout");
     static_assert(ParameterSize == wrench_mhe_generated::NP, "unexpected MHE parameter layout");
     static_assert(MeasurementSize == wrench_mhe_generated::NYN, "unexpected MHE terminal layout");
-    static_assert(wrench_mhe_generated::NY == MeasurementSize + wrench_mhe_generated::NU,
-        "unexpected MHE stage layout");
+    static_assert(wrench_mhe_generated::NY == MeasurementSize + wrench_mhe_generated::NU, "unexpected MHE stage layout");
 public:
     MheWrenchEstimator(const WrenchConfig& wrench, const RobotModel& model)
         : mhe_(wrench.mhe)
@@ -105,9 +103,7 @@ public:
             return false;
         }
         std::array<double, wrench_mhe_generated::NY0 * wrench_mhe_generated::NY0> weight{};
-        if (ocp_nlp_cost_model_get(
-                capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
-                0, "W", weight.data()) != 0) {
+        if (ocp_nlp_cost_model_get(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, 0, "W", weight.data()) != 0) {
             free();
             return false;
         }
@@ -146,15 +142,12 @@ public:
             ++ consecutiveFailures_;
             return estimate;
         }
-        const Eigen::Matrix<double, 6, 1> reaction = armDynamics_.reactionWrench(
-            measurement.jointPosition, measurement.jointVelocity, jointAcceleration, gravityBase);
-        const Eigen::Matrix<double, 6, 1> staticReaction = armDynamics_.reactionWrench(
-            measurement.jointPosition, Vec4d::Zero(), Vec4d::Zero(), gravityBase);
+        const Eigen::Matrix<double, 6, 1> reaction = armDynamics_.reactionWrench(measurement.jointPosition, measurement.jointVelocity, jointAcceleration, gravityBase);
+        const Eigen::Matrix<double, 6, 1> staticReaction = armDynamics_.reactionWrench(measurement.jointPosition, Vec4d::Zero(), Vec4d::Zero(), gravityBase);
         const Vec3d dynamicForce = reaction.head<3>() - staticReaction.head<3>();
         const Vec3d dynamicTorque = reaction.tail<3>() - staticReaction.tail<3>();
         const Vec3d armTorque = dynamicTorque - com_.cross(dynamicForce);
-        const std::array<double, ParameterSize> control =
-            makeParameter_(actuatorTorque, armTorque, jointAcceleration, inertia_);
+        const std::array<double, ParameterSize> control = makeParameter_(actuatorTorque, armTorque, jointAcceleration, inertia_);
         const WindowSnapshot backup = captureWindow_();
         // Covariance follows the shifted arrival state at window stage 0.
         advanceWindow_(measurement, control, dt);
@@ -164,10 +157,8 @@ public:
             return estimate;
         }
         consecutiveFailures_ = 0;
-        estimate.forceWorld = Vec3d(
-            terminalState_[3], terminalState_[4], terminalState_[5]);
-        estimate.torqueBody = Vec3d(
-            terminalState_[6], terminalState_[7], terminalState_[8]);
+        estimate.forceWorld = Vec3d(terminalState_[3], terminalState_[4], terminalState_[5]);
+        estimate.torqueBody = Vec3d(terminalState_[6], terminalState_[7], terminalState_[8]);
         estimate.valid = true;
         x0Bar_ = nextState_;
         return estimate;
@@ -192,8 +183,7 @@ public:
     }
     void setModelParameters(const Vec3d& com, const Mat3d& inertia, double payloadMass) {
         const double mass = std::max(0.0, payloadMass);
-        const bool payloadChanged = hasModelParameters_
-            && std::abs(mass - payloadMass_) > 1e-12;
+        const bool payloadChanged = hasModelParameters_ && std::abs(mass - payloadMass_) > 1e-12;
         com_ = com;
         inertia_ = inertia;
         payloadMass_ = mass;
@@ -265,8 +255,7 @@ private:
     }
     void initializeTiming_() {
         double ts = 0.0;
-        ocp_nlp_in_get(capsule_->nlp_config, capsule_->nlp_dims,
-            capsule_->nlp_in, 0, "Ts", &ts);
+        ocp_nlp_in_get(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, 0, "Ts", &ts);
         timeStep_ = std::isfinite(ts) && ts > 0.0 ? ts : 0.01;
     }
     void resetState_() {
@@ -287,10 +276,7 @@ private:
         lastStatus_ = 0;
         solveTimeMs_ = 0.0;
     }
-    void initializeWindow_(
-        const WrenchMeasurement& measurement,
-        const std::array<double, ParameterSize>& control
-    ) {
+    void initializeWindow_(const WrenchMeasurement& measurement, const std::array<double, ParameterSize>& control) {
         for (auto& value : measurementWindow_) {
             value = makeMeasurement_(measurement);
         }
@@ -329,19 +315,16 @@ private:
         if (!mhe_.covarianceAdaptive || !covarianceInitialized_) {
             return;
         }
-        Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> transition =
-            Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX>::Identity();
+        Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> transition = Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX>::Identity();
         for (int i = 0; i < 4; ++ i) {
             transition(9 + i, 13 + i) = dt;
         }
-        Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> process =
-            Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX>::Zero();
+        Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> process = Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX>::Zero();
         const double omegaVariance = mhe_.processOmegaStd * mhe_.processOmegaStd * dt;
         const double forceVariance = mhe_.processForceStd * mhe_.processForceStd * dt;
         const double torqueVariance = mhe_.processTorqueStd * mhe_.processTorqueStd * dt;
         const double jointVariance = mhe_.processJointStd * mhe_.processJointStd * dt;
-        const double jointVelocityVariance =
-            mhe_.processJointVelocityStd * mhe_.processJointVelocityStd * dt;
+        const double jointVelocityVariance = mhe_.processJointVelocityStd * mhe_.processJointVelocityStd * dt;
         for (int i = 0; i < 3; ++ i) {
             process(i, i) = omegaVariance;
             process(3 + i, 3 + i) = forceVariance;
@@ -373,8 +356,7 @@ private:
             observation(6 + i, 9 + i) = 1.0;
             observation(10 + i, 13 + i) = 1.0;
             noise(6 + i, 6 + i) = mhe_.measurementJointStd * mhe_.measurementJointStd;
-            noise(10 + i, 10 + i) =
-                mhe_.measurementJointVelocityStd * mhe_.measurementJointVelocityStd;
+            noise(10 + i, 10 + i) = mhe_.measurementJointVelocityStd * mhe_.measurementJointVelocityStd;
         }
         const NoiseMatrix innovation =
             observation * covariance_ * observation.transpose() + noise;
@@ -387,22 +369,16 @@ private:
             initializeCovariance_();
             return;
         }
-        const Eigen::Matrix<double, MeasurementSize, wrench_mhe_generated::NX> rhs =
-            observation * covariance_;
-        const Eigen::Matrix<double, MeasurementSize, wrench_mhe_generated::NX> gainTranspose =
-            decomposition.solve(rhs);
+        const Eigen::Matrix<double, MeasurementSize, wrench_mhe_generated::NX> rhs = observation * covariance_;
+        const Eigen::Matrix<double, MeasurementSize, wrench_mhe_generated::NX> gainTranspose = decomposition.solve(rhs);
         if (!gainTranspose.allFinite()) {
             initializeCovariance_();
             return;
         }
-        const Eigen::Matrix<double, wrench_mhe_generated::NX, MeasurementSize> gain =
-            gainTranspose.transpose();
-        const Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> identity =
-            Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX>::Identity();
-        const Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> correction =
-            identity - gain * observation;
-        covariance_ = correction * covariance_ * correction.transpose()
-            + gain * noise * gain.transpose();
+        const Eigen::Matrix<double, wrench_mhe_generated::NX, MeasurementSize> gain = gainTranspose.transpose();
+        const Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> identity = Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX>::Identity();
+        const Eigen::Matrix<double, wrench_mhe_generated::NX, wrench_mhe_generated::NX> correction = identity - gain * observation;
+        covariance_ = correction * covariance_ * correction.transpose() + gain * noise * gain.transpose();
         if (!covariance_.allFinite()) {
             initializeCovariance_();
         }
@@ -425,17 +401,14 @@ private:
         for (int i = 0; i < NX; ++ i) {
             variance[i] = std::clamp(variance[i], mhe_.arrivalVarianceMin, mhe_.arrivalVarianceMax);
         }
-        Eigen::Matrix<double, NX, NX> weight =
-            solver.eigenvectors() * variance.cwiseInverse().asDiagonal() * solver.eigenvectors().transpose();
+        Eigen::Matrix<double, NX, NX> weight = solver.eigenvectors() * variance.cwiseInverse().asDiagonal() * solver.eigenvectors().transpose();
         weight = 0.5 * (weight + weight.transpose());
         for (int i = 0; i < NX; ++ i) {
             for (int j = 0; j < NX; ++ j) {
                 arrivalWeight_(ArrivalStateOffset + i, ArrivalStateOffset + j) = weight(i, j);
             }
         }
-        if (ocp_nlp_cost_model_set(
-                capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
-                0, "W", arrivalWeight_.data()) != 0) {
+        if (ocp_nlp_cost_model_set(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, 0, "W", arrivalWeight_.data()) != 0) {
             return false;
         }
         arrivalWeightDirty_ = false;
@@ -477,15 +450,10 @@ private:
         }
         return value;
     }
-    void pushMeasurement_(
-        const WrenchMeasurement& measurement,
-        const std::array<double, ParameterSize>& control
-    ) {
+    void pushMeasurement_(const WrenchMeasurement& measurement, const std::array<double, ParameterSize>& control) {
         for (int i = 0; i < wrench_mhe_generated::N; ++ i) {
-            measurementWindow_[static_cast<size_t>(i)] =
-                measurementWindow_[static_cast<size_t>(i + 1)];
-            parameterWindow_[static_cast<size_t>(i)] =
-                parameterWindow_[static_cast<size_t>(i + 1)];
+            measurementWindow_[static_cast<size_t>(i)] = measurementWindow_[static_cast<size_t>(i + 1)];
+            parameterWindow_[static_cast<size_t>(i)] = parameterWindow_[static_cast<size_t>(i + 1)];
         }
         measurementWindow_[wrench_mhe_generated::N] = makeMeasurement_(measurement);
         parameterWindow_[wrench_mhe_generated::N] = control;
@@ -498,56 +466,44 @@ private:
         for (int i = 0; i < wrench_mhe_generated::NX; ++ i) {
             first[ArrivalStateOffset + i] = x0Bar_[static_cast<size_t>(i)];
         }
-        if (ocp_nlp_cost_model_set(
-                capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
-                0, "yref", first.data()) != 0
+        if (ocp_nlp_cost_model_set(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, 0, "yref", first.data()) != 0
             || !updateArrivalWeight_()
-            || wrench_mhe_generated::updateParams(capsule_, 0, parameterWindow_[0].data()) != 0) {
+            || wrench_mhe_generated::updateParams(capsule_, 0, parameterWindow_[0].data()) != 0
+        ) {
             return false;
         }
         std::array<double, wrench_mhe_generated::NY> stage{};
         for (int i = 1; i < wrench_mhe_generated::N; ++ i) {
             for (int j = 0; j < MeasurementSize; ++ j) {
-                stage[static_cast<size_t>(j)] =
-                    measurementWindow_[static_cast<size_t>(i)][static_cast<size_t>(j)];
+                stage[static_cast<size_t>(j)] = measurementWindow_[static_cast<size_t>(i)][static_cast<size_t>(j)];
             }
-            if (ocp_nlp_cost_model_set(
-                    capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
-                    i, "yref", stage.data()) != 0
-                || wrench_mhe_generated::updateParams(
-                    capsule_, i, parameterWindow_[static_cast<size_t>(i)].data()) != 0) {
+            if (ocp_nlp_cost_model_set(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, i, "yref", stage.data()) != 0
+                || wrench_mhe_generated::updateParams(capsule_, i, parameterWindow_[static_cast<size_t>(i)].data()) != 0
+            ) {
                 return false;
             }
         }
         std::array<double, wrench_mhe_generated::NYN> terminal{};
         for (int i = 0; i < MeasurementSize; ++ i) {
-            terminal[i] =
-                measurementWindow_[wrench_mhe_generated::N][static_cast<size_t>(i)];
+            terminal[i] = measurementWindow_[wrench_mhe_generated::N][static_cast<size_t>(i)];
         }
-        if (ocp_nlp_cost_model_set(
-                capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in,
-                wrench_mhe_generated::N, "yref", terminal.data()) != 0
-            || wrench_mhe_generated::updateParams(
-                capsule_, wrench_mhe_generated::N,
-                parameterWindow_[wrench_mhe_generated::N].data()) != 0) {
+        if (ocp_nlp_cost_model_set(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_in, wrench_mhe_generated::N, "yref", terminal.data()) != 0
+            || wrench_mhe_generated::updateParams(capsule_, wrench_mhe_generated::N, parameterWindow_[wrench_mhe_generated::N].data()) != 0
+        ) {
             return false;
         }
         return true;
     }
     bool readTrajectory_() {
-        ocp_nlp_out_get(
-            capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_out,
-            1, "x", nextState_.data());
-        ocp_nlp_out_get(
-            capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_out,
-            wrench_mhe_generated::N, "x", terminalState_.data());
+        ocp_nlp_out_get(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_out, 1, "x", nextState_.data());
+        ocp_nlp_out_get(capsule_->nlp_config, capsule_->nlp_dims, capsule_->nlp_out, wrench_mhe_generated::N, "x", terminalState_.data());
         const auto finite = [](const auto& state) {
-            return std::all_of(state.begin(), state.end(),
-                [](double value) { return std::isfinite(value); });
+            return std::all_of(state.begin(), state.end(), [](double value) { return std::isfinite(value); });
         };
         return finite(nextState_) && finite(terminalState_);
     }
 
+private:
     WrenchMheConfig mhe_;
     Vec3d com_;
     Mat3d inertia_;

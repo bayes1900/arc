@@ -83,6 +83,7 @@ private:
         }
     }
 
+private:
     MpcIntegralConfig config_;
     Vec3d integralForce_{Vec3d::Zero()};
     Vec3d integralTorque_{Vec3d::Zero()};
