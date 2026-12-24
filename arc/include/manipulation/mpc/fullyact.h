@@ -7,49 +7,49 @@
 #include <manipulation/mpc/backend.h>
 #include <manipulation/mpc/common.h>
 #include <manipulation/mpc/modelparams.h>
-#include <acados_solver_ocp_uam_mpc_f9d3dead.h>
+#include <acados_solver_ocp_uam_mpc_ed4b8e58.h>
 
 namespace arc {
 
 namespace uam_mpc_generated {
 
-using SolverCapsule = ocp_uam_mpc_f9d3dead_solver_capsule;
+using SolverCapsule = ocp_uam_mpc_ed4b8e58_solver_capsule;
 
-constexpr int NX = OCP_UAM_MPC_F9D3DEAD_NX;
-constexpr int NU = OCP_UAM_MPC_F9D3DEAD_NU;
-constexpr int NP = OCP_UAM_MPC_F9D3DEAD_NP;
-constexpr int N = OCP_UAM_MPC_F9D3DEAD_N;
+constexpr int NX = OCP_UAM_MPC_ED4B8E58_NX;
+constexpr int NU = OCP_UAM_MPC_ED4B8E58_NU;
+constexpr int NP = OCP_UAM_MPC_ED4B8E58_NP;
+constexpr int N = OCP_UAM_MPC_ED4B8E58_N;
 static_assert(N == kMpcHorizon, "acados horizon must match kMpcHorizon");
 static_assert(NX == mpc_layout::FULLYACT_NX, "unexpected FullyAct NX");
 static_assert(NU == mpc_layout::FULLYACT_NU, "unexpected FullyAct NU");
 static_assert(NP == mpc_layout::FULLYACT_NP, "unexpected FullyAct NP");
 
 inline SolverCapsule* createCapsule() {
-    return ocp_uam_mpc_f9d3dead_acados_create_capsule();
+    return ocp_uam_mpc_ed4b8e58_acados_create_capsule();
 }
 
 inline int createSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_f9d3dead_acados_create(capsule);
+    return ocp_uam_mpc_ed4b8e58_acados_create(capsule);
 }
 
 inline int freeSolver(SolverCapsule* capsule) {
-    return ocp_uam_mpc_f9d3dead_acados_free(capsule);
+    return ocp_uam_mpc_ed4b8e58_acados_free(capsule);
 }
 
 inline int freeCapsule(SolverCapsule* capsule) {
-    return ocp_uam_mpc_f9d3dead_acados_free_capsule(capsule);
+    return ocp_uam_mpc_ed4b8e58_acados_free_capsule(capsule);
 }
 
 inline int reset(SolverCapsule* capsule) {
-    return ocp_uam_mpc_f9d3dead_acados_reset(capsule, 1, 1, 1, 1);
+    return ocp_uam_mpc_ed4b8e58_acados_reset(capsule, 1, 1, 1, 1);
 }
 
 inline int updateParams(SolverCapsule* capsule, int stage, double* params) {
-    return ocp_uam_mpc_f9d3dead_acados_update_params(capsule, stage, params, NP);
+    return ocp_uam_mpc_ed4b8e58_acados_update_params(capsule, stage, params, NP);
 }
 
 inline int solve(SolverCapsule* capsule) {
-    return ocp_uam_mpc_f9d3dead_acados_solve(capsule);
+    return ocp_uam_mpc_ed4b8e58_acados_solve(capsule);
 }
 
 } // namespace uam_mpc_generated
@@ -60,7 +60,7 @@ struct FullyActApi {
     static constexpr int NU = uam_mpc_generated::NU;
     static constexpr int NP = uam_mpc_generated::NP;
     static constexpr int N = uam_mpc_generated::N;
-    static constexpr const char* URDF_FINGERPRINT = "e1ddb59f46846eda";
+    static constexpr const char* URDF_FINGERPRINT = "52df753f31590632";
     static SolverCapsule* createCapsule() {
         return uam_mpc_generated::createCapsule();
     }

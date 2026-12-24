@@ -1,9 +1,26 @@
-# Fast grasp + wrench estimation profile. Only differences from grasp.yaml
-# are listed. Used for disturbance/wrench-estimation regressions.
+# Fast grasp profile migrated from the legacy grasp_fast.yaml values.
+# Only differences from grasp.yaml are listed.
 
 extends: grasp.yaml
 
+robot:
+  arm:
+    joint_kp: [100.0, 100.0, 100.0, 100.0]
+    joint_kd: [5.0, 5.0, 5.0, 5.0]
+    payload_mass: 0.05
+    reaction_enabled: true
+    reaction_gain: 1.0
+
 controller:
+  hover:
+    position_gain: 1.0
+    velocity_gain: 2.0
+    max_acceleration: 2.0
+    attitude_gain: 10.0
+    rate_gain: 3.0
+  goal:
+    min_base_height: 0.3
+    max_target_age: 0.15
   trajectory:
     reference_omega: 8.0
     max_linear_speed: 0.8
@@ -25,9 +42,22 @@ mpc:
   output_filter_gain: 0.8
   underact:
     max_warm_start_age: 0.2
+    max_shift_stages: 16
+    max_consecutive_failures: 2
+    cold_start_qp_after_failure: true
+  warmup:
+    enabled: true
+    interval: 0.05
+    max_state_age: 0.1
 
 tasks:
   grasp:
+    approach: true
+    approach_offset: 0.12
+    offset:
+      position: [0.0, 0.0, 0.0]
+      rpy: [0.0, 0.0, 1.5707963267948966]
+    lock_target_yaw: false
     align_tolerance:
       position: 0.02
       rotation: 0.2
@@ -35,17 +65,60 @@ tasks:
       position: 0.02
       rotation: 0.2
     target_stable_duration: 0.15
+    target_lost_timeout: 0.5
+    approach_timeout: 15.0
     align_stable_duration: 0.1
+    align_timeout: 20.0
     close_timeout: 0.8
     lift_duration: 1.0
+    min_lift_duration: 0.3
     lift_height: 0.12
+    verify_timeout: 2.0
     place_duration: 0.8
     retreat_duration: 0.5
+    max_retries: 3
+    verify:
+      stable_duration: 0.5
+      min_object_rise: 0.08
+
+safety:
+  max_tilt: 0.5
+  odom_timeout: 0.1
+  joint_timeout: 0.1
+  max_solve_time_ms: 50.0
+  solver_hold_failures: 2
+  max_solver_failures: 5
+  max_recovery_episodes: 3
 
 wrench:
   enabled: true
   backend: mhe
+  calibration:
+    duration: 1.0
+    lin_vel_thresh_calib: [0.05, 0.05, 0.05]
+    ang_vel_thresh_calib: [0.2, 0.2, 0.2]
+  gate:
+    force_threshold: 0.3
+    torque_threshold: 0.03
+    force_steepness: 2.0
+    torque_steepness: 2.0
+  limits:
+    force: [10.0, 10.0, 10.0]
+    torque: [2.0, 2.0, 2.0]
   actuator:
     thrust_type: 1
     time_constant: 0.02
     esc_timeout: 0.05
+  mhe:
+    max_failures: 5
+    covariance_adaptive: true
+    initial_omega_variance: 10.0
+    initial_force_variance: 0.02
+    initial_torque_variance: 10.0
+    process_omega_std: 1.0
+    process_force_std: 1.0
+    process_torque_std: 0.1
+    measurement_force_std: 0.316
+    measurement_omega_std: 0.316
+    arrival_variance_min: 0.000001
+    arrival_variance_max: 1000000.0

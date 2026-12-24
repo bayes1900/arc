@@ -108,6 +108,30 @@ TEST(WrenchEstimatorTest, ImuSpecificForceProvidesMeasurement) {
     EXPECT_NEAR(estimator.measurementForceWorld().z(), 0.0, 1e-9);
 }
 
+TEST(WrenchEstimatorTest, ImuSpecificForceFilterIsIndependentOfAngularVelocity) {
+    arc::WrenchConfig config = makeConfig();
+    config.sensorGeneral = arc::IirFilterConfig{
+        arc::Vec3d(1.0, 0.0, 0.0),
+        arc::Vec3d(1.0, -0.5, 0.0),
+        0.5,
+    };
+    arc::WrenchEstimator estimator(config, makeModel());
+    arc::UamState state = makeState(0.0);
+    arc::WrenchCommand command;
+    arc::WrenchImuSample imu;
+    imu.valid = true;
+    imu.specificForceBody = arc::Vec3d(0.0, 0.0, 10.0);
+    imu.angularVelocityBody = arc::Vec3d(1.0, 0.0, 0.0);
+    imu.angularAccelerationValid = true;
+    for (int i = 0; i < 6; ++ i) {
+        state.stamp = 0.1 * i;
+        imu.stamp = 0.1 * i;
+        estimator.update(state, command, 0.1, false, arc::Vec3d::Zero(), imu);
+        ASSERT_TRUE(estimator.measurementValid());
+        EXPECT_NEAR(estimator.measurementForceWorld().z(), 10.0, 1e-9);
+    }
+}
+
 TEST(WrenchEstimatorTest, ImuAngularAccelerationProvidesTorque) {
     arc::WrenchEstimator estimator = makeEstimator();
     arc::UamState state = makeState(0.0);

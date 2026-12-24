@@ -575,6 +575,38 @@ TEST(TaskControllerTest, BaseTargetMatchesWorldTarget) {
     EXPECT_TRUE(controller.converged(state, 0.0, task)) << "world target";
 }
 
+TEST(TaskControllerTest, HoverHoldsJointAtEntryUntilTaskControlResumes) {
+    arc::ManipulationConfig config;
+    config.robot.descriptionFile = arc_test::urdfPath();
+    arc::UamState state = makeState();
+    arc::TaskControllerT<RecordingMpc> controller(config);
+    const arc::Vec4d entryJoint(0.0, 1.4, 1.3, 1.4);
+    const arc::Vec4d changedJoint(0.1, 1.2, 1.1, 1.0);
+    state.jointPosition = entryJoint;
+    arc::WrenchCommand command = controller.hoverCommand(state, 0.02);
+    EXPECT_TRUE(command.joint.isApprox(entryJoint));
+    state.jointPosition = changedJoint;
+    command = controller.hoverCommand(state, 0.02);
+    EXPECT_TRUE(command.joint.isApprox(entryJoint));
+
+    const double now = 1.0;
+    arc::TaskTarget target = makeTarget(arc::Vec3d(0.7, 0.0, 0.743));
+    target.stamp = now;
+    state.stamp = now;
+    controller.setTarget(target, now);
+    ASSERT_TRUE(controller.update(state, now, 0.02, idleTask(config), command));
+
+    state.jointPosition = changedJoint;
+    command = controller.hoverCommand(state, 0.02);
+    EXPECT_TRUE(command.joint.isApprox(changedJoint));
+
+    controller.reset();
+    const arc::Vec4d resetJoint(0.2, 1.1, 1.0, 0.9);
+    state.jointPosition = resetJoint;
+    command = controller.hoverCommand(state, 0.02);
+    EXPECT_TRUE(command.joint.isApprox(resetJoint));
+}
+
 TEST(TaskControllerTest, HoverCommandRespectsRotorLimits) {
     arc::ManipulationConfig config;
     config.robot.descriptionFile = arc_test::urdfPath();

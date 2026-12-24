@@ -144,8 +144,8 @@ TEST(RobotModelTest, ArmParametersComeFromUrdf) {
     }
     EXPECT_NEAR(model.jointMin()[0], -0.5 * arc::__pi__, 1e-9);
     EXPECT_NEAR(model.jointMax()[0], 0.5 * arc::__pi__, 1e-9);
-    EXPECT_TRUE(model.jointMin().tail<3>().isApprox(arc::Vec3d::Constant(-2.6)));
-    EXPECT_TRUE(model.jointMax().tail<3>().isApprox(arc::Vec3d::Constant(2.6)));
+    EXPECT_TRUE(model.jointMin().tail<3>().isApprox(arc::Vec3d::Constant(-0.5 * arc::__pi__)));
+    EXPECT_TRUE(model.jointMax().tail<3>().isApprox(arc::Vec3d::Constant(0.5 * arc::__pi__)));
     EXPECT_TRUE(model.jointVelocityLimits().isApprox(arc::Vec4d::Constant(0.5236)));
     EXPECT_NEAR(model.totalMass(), 4.4069, 1e-6);
     EXPECT_TRUE(model.eeToTool().translation().isApprox(

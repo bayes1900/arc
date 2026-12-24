@@ -32,7 +32,7 @@ public:
             const int prev = i < kMpcHorizon ? i : kMpcHorizon - 1;
             const double dt = trajectory.nodeTimes[next] - trajectory.nodeTimes[prev];
             if (std::isfinite(dt) && dt > 1e-6) {
-                sequence[i].eeVelocity = (sequence[next].eePose.position - sequence[prev].eePose.position) / dt;
+                sequence[i].eeVelocity = (trajectory.toolWaypoints[next].position - trajectory.toolWaypoints[prev].position) / dt;
                 sequence[i].baseVelocity = (sequence[next].basePosition - sequence[prev].basePosition) / dt;
                 const double yawRate = misc::wrapAngle(trajectory.baseAnchors[next].yaw - trajectory.baseAnchors[prev].yaw) / dt;
                 sequence[i].baseAngularVelocity = Vec3d(0.0, 0.0, yawRate);

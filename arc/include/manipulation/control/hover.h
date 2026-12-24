@@ -13,9 +13,13 @@ public:
         , gravity_(gravity)
     {}
     WrenchCommand command(const UamState& state, double mass, double dt, const Vec3d* position) {
+        if (!hasHeldJoint_) {
+            heldJoint_ = state.jointPosition;
+            hasHeldJoint_ = true;
+        }
         WrenchCommand command;
         command.torque.setZero();
-        command.joint = state.jointPosition;
+        command.joint = heldJoint_;
         command.gripper = state.gripper;
         command.force = hoverForce_(state, mass, position);
         if (state.orientation.coeffs().allFinite() && state.orientation.squaredNorm() > 1e-6 && command.force.norm() > 1e-6) {
@@ -40,6 +44,7 @@ public:
         lastGoodPosition_ = position;
         hasLastGood_ = true;
         hasHoverReference_ = false;
+        hasHeldJoint_ = false;
     }
     void reset() {
         hasHoverReference_ = false;
@@ -47,6 +52,8 @@ public:
         attitudeIntegral_.setZero();
         hasLastGood_ = false;
         lastGoodPosition_.setZero();
+        hasHeldJoint_ = false;
+        heldJoint_.setZero();
     }
 
 private:
@@ -74,6 +81,8 @@ private:
     Vec3d attitudeIntegral_{Vec3d::Zero()};
     bool hasLastGood_{false};
     Vec3d lastGoodPosition_{Vec3d::Zero()};
+    bool hasHeldJoint_{false};
+    Vec4d heldJoint_{Vec4d::Zero()};
 };
 
 } // arc

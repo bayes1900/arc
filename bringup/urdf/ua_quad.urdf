@@ -55,7 +55,7 @@
     <child link="arm_link2"/>
     <origin xyz="-0.019 0.0 -0.0405" rpy="1.5707963267948966 0 1.5707963267948966"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-2.6" upper="2.6" effort="50.0" velocity="0.5236"/>
+    <limit lower="-1.5707963267948966" upper="1.5707963267948966" effort="50.0" velocity="0.5236"/>
   </joint>
 
   <link name="arm_link3">
@@ -70,7 +70,7 @@
     <child link="arm_link3"/>
     <origin xyz="-0.024 -0.128 0.038" rpy="-3.141592653589793 0 1.5707963267948966"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-2.6" upper="2.6" effort="50.0" velocity="0.5236"/>
+    <limit lower="-1.5707963267948966" upper="1.5707963267948966" effort="50.0" velocity="0.5236"/>
   </joint>
 
   <link name="arm_link4">
@@ -85,7 +85,7 @@
     <child link="arm_link4"/>
     <origin xyz="0.0 -0.124 0.0381" rpy="-3.141592653589793 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-2.6" upper="2.6" effort="50.0" velocity="0.5236"/>
+    <limit lower="-1.5707963267948966" upper="1.5707963267948966" effort="50.0" velocity="0.5236"/>
   </joint>
 
   <link name="ee_link">

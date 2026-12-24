@@ -28,6 +28,7 @@ public:
         , model_(model)
     {
         sensorFilter_.configure(config_.sensorGeneral);
+        angularVelocityFilter_.configure(config_.sensorGeneral);
         omegaDotFilter_.configure(config_.omegaDot);
         externalForceFilter_.configure(config_.wrenchFilter);
         externalTorqueFilter_.configure(config_.wrenchFilter);
@@ -67,6 +68,7 @@ public:
         previousImuGyro_.setZero();
         lastImuValid_ = false;
         sensorFilter_.reset();
+        angularVelocityFilter_.reset();
         omegaDotFilter_.reset();
         externalForceFilter_.reset();
         externalTorqueFilter_.reset();
@@ -155,6 +157,7 @@ private:
     }
     void resetSourceFilters_() {
         sensorFilter_.reset();
+        angularVelocityFilter_.reset();
         omegaDotFilter_.reset();
         hasPreviousImuGyro_ = false;
     }
@@ -168,7 +171,7 @@ private:
         previousImuGyro_ = imu.angularVelocityBody;
         hasPreviousImuGyro_ = true;
         const Vec3d filteredSpecificForce = sensorFilter_.filter(imu.specificForceBody);
-        const Vec3d filteredAngularVelocity = sensorFilter_.filter(imu.angularVelocityBody);
+        const Vec3d filteredAngularVelocity = angularVelocityFilter_.filter(imu.angularVelocityBody);
         const Vec3d filteredAngularAcceleration = omegaDotFilter_.filter(angularAcceleration);
         const Mat3d rotation = state.orientation.normalized().toRotationMatrix();
         measurement_.forceWorld = rotation * (model_.mass * filteredSpecificForce) - actuatorForceWorld_;
@@ -177,7 +180,7 @@ private:
     void updateOdomMeasurement_(const UamState& state, double dt, const Vec3d& armTorqueBody) {
         const Vec3d acceleration = (state.velocity - previousVelocity_) / dt;
         const Vec3d angularAcceleration = (state.angularVelocity - previousAngularVelocity_) / dt;
-        const Vec3d filteredAngularVelocity = sensorFilter_.filter(state.angularVelocity);
+        const Vec3d filteredAngularVelocity = angularVelocityFilter_.filter(state.angularVelocity);
         const Vec3d filteredAcceleration = sensorFilter_.filter(acceleration);
         const Vec3d filteredAngularAcceleration = omegaDotFilter_.filter(angularAcceleration);
         measurement_.forceWorld = model_.mass * (filteredAcceleration - model_.gravity) - actuatorForceWorld_;
@@ -344,6 +347,7 @@ private:
     bool hasPreviousImuGyro_{false};
     bool lastImuValid_{false};
     Vec3Biquad sensorFilter_;
+    Vec3Biquad angularVelocityFilter_;
     Vec3Biquad omegaDotFilter_;
     Vec3Biquad externalForceFilter_;
     Vec3Biquad externalTorqueFilter_;
